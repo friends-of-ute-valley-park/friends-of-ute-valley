@@ -4,6 +4,7 @@ import MdiAccountOutline from 'virtual:icons/mdi/account-outline';
 import MdiEmailOutline from 'virtual:icons/mdi/email-outline';
 import MdiLoading from 'virtual:icons/mdi/loading';
 import { runFormSubmission, type FormLifecycle } from './formLifecycle';
+import { FIELD_LIMITS, isValidEmail } from '../utils/http.ts';
 
 const nameIsError = shallowRef(false);
 const emailIsError = shallowRef(false);
@@ -29,15 +30,11 @@ const validateName = (requireValue = true) => {
 
 const validateEmail = (requireValue = true) => {
   const email = payload.value.email.trim();
-  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-  if (email && emailRegex.test(email)) {
+  if (email && isValidEmail(email)) {
     emailIsError.value = false;
     emailValidationError.value = '';
-  } else if (email) {
-    emailIsError.value = true;
-    emailValidationError.value = 'Please enter a valid email address.';
-  } else if (requireValue) {
+  } else if (email || requireValue) {
     emailIsError.value = true;
     emailValidationError.value = 'Please enter a valid email address.';
   }
@@ -49,8 +46,7 @@ const validate = () => {
   return !nameIsError.value && !emailIsError.value;
 };
 
-const submit = async (event: SubmitEvent) => {
-  event.preventDefault();
+const submit = async () => {
   failureMessage.value = '';
 
   const result = await runFormSubmission(lifecycle, {
@@ -61,7 +57,7 @@ const submit = async (event: SubmitEvent) => {
         headers: {
           'Content-Type': 'application/json',
         },
-        body: JSON.stringify({ payload: payload.value }),
+        body: JSON.stringify(payload.value),
       }),
   });
 
@@ -74,7 +70,7 @@ const submit = async (event: SubmitEvent) => {
 <template>
   <div class="email-signup">
     <div v-if="!isSuccess">
-      <form class="form" @submit="submit">
+      <form class="form" @submit.prevent="submit">
         <label for="name" class="sr-only">Name</label>
         <div class="field">
           <MdiAccountOutline class="field-icon" aria-hidden="true" />
@@ -84,6 +80,7 @@ const submit = async (event: SubmitEvent) => {
             type="text"
             name="name"
             autocomplete="name"
+            :maxlength="FIELD_LIMITS.name"
             :disabled="isSubmitting"
             :class="['input form-input form-input--newsletter', nameIsError && 'form-input--invalid']"
             placeholder="Your name"
@@ -101,6 +98,7 @@ const submit = async (event: SubmitEvent) => {
             name="email"
             autocomplete="email"
             spellcheck="false"
+            :maxlength="FIELD_LIMITS.email"
             :disabled="isSubmitting"
             :class="['input form-input form-input--newsletter', emailIsError && 'form-input--invalid']"
             placeholder="Email address"

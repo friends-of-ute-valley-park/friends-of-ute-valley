@@ -1,5 +1,5 @@
 export interface TurnstileAPI {
-  render(container: HTMLElement | string, options: { sitekey: string; theme?: 'light' | 'dark' | 'auto'; size?: 'normal' | 'compact' | 'flexible' }): string;
+  render(container: HTMLElement | string, options: { sitekey: string; action?: string; theme?: 'light' | 'dark' | 'auto'; size?: 'normal' | 'compact' | 'flexible' }): string;
   reset(widgetId: string): void;
   remove?(widgetId: string): void;
 }

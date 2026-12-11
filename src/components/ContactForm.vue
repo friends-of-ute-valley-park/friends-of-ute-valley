@@ -4,6 +4,7 @@ import HeroiconsMegaphone from 'virtual:icons/heroicons/megaphone';
 import MdiLoading from 'virtual:icons/mdi/loading';
 import { resetTurnstileAfterSubmission, type TurnstileAPI } from './contactFormTurnstile';
 import { runFormSubmission, type FormLifecycle } from './formLifecycle';
+import { CONTACT_CATEGORIES, CONTACT_TURNSTILE_ACTION, FIELD_LIMITS, isValidEmail, type ContactCategory } from '../utils/http.ts';
 
 declare global {
   interface Window {
@@ -21,11 +22,8 @@ const props = withDefaults(defineProps<Props>(), {
   defaultOption: null,
 });
 
-const contactOptions = ['Report a problem', 'Volunteer', 'Information', 'Other'] as const;
-type ContactOption = (typeof contactOptions)[number];
-
-const getInitialCategory = (defaultOption: string | null): ContactOption => {
-  return contactOptions.find((option) => option === defaultOption) ?? contactOptions[0];
+const getInitialCategory = (defaultOption: string | null): ContactCategory => {
+  return CONTACT_CATEGORIES.find((option) => option === defaultOption) ?? CONTACT_CATEGORIES[0];
 };
 
 const displayMessage = shallowRef('');
@@ -59,7 +57,14 @@ async function ensureTurnstileScript(): Promise<void> {
         }
 
         existingScript.addEventListener('load', () => resolve(), { once: true });
-        existingScript.addEventListener('error', () => reject(new Error('Failed to load Turnstile script')), { once: true });
+        existingScript.addEventListener(
+          'error',
+          () => {
+            window.__turnstileLoadPromise = undefined;
+            reject(new Error('Failed to load Turnstile script'));
+          },
+          { once: true },
+        );
         return;
       }
 
@@ -68,7 +73,10 @@ async function ensureTurnstileScript(): Promise<void> {
       script.async = true;
       script.defer = true;
       script.onload = () => resolve();
-      script.onerror = () => reject(new Error('Failed to load Turnstile script'));
+      script.onerror = () => {
+        window.__turnstileLoadPromise = undefined;
+        reject(new Error('Failed to load Turnstile script'));
+      };
       document.head.append(script);
     });
   }
@@ -86,6 +94,7 @@ async function loadAndRenderTurnstile() {
 
     turnstileWidgetId.value = window.turnstile.render(turnstileContainer.value, {
       sitekey: props.turnstileSiteKey,
+      action: CONTACT_TURNSTILE_ACTION,
       size: 'flexible',
       theme: 'light',
     });
@@ -100,8 +109,15 @@ async function submit() {
   let turnstileToken = '';
   const result = await runFormSubmission(lifecycle, {
     validate: () => {
-      if (form.name === '' || form.email === '' || form.message === '') {
+      const name = form.name.trim();
+      const email = form.email.trim();
+      const message = form.message.trim();
+      if (!name || !email || !message) {
         displayMessage.value = 'Please fill out your name, email, and message before sending.';
+        return false;
+      }
+      if (!isValidEmail(email)) {
+        displayMessage.value = 'Please enter a valid email address.';
         return false;
       }
 
@@ -113,19 +129,12 @@ async function submit() {
 
       return true;
     },
-    request: () => {
-      const nextPayload = new FormData();
-      nextPayload.append('name', form.name);
-      nextPayload.append('email', form.email);
-      nextPayload.append('category', form.category);
-      nextPayload.append('message', form.message);
-      nextPayload.append('cf-turnstile-response', turnstileToken);
-
-      return fetch('/contact-form', {
+    request: () =>
+      fetch('/contact-form', {
         method: 'POST',
-        body: nextPayload,
-      });
-    },
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...form, turnstileToken }),
+      }),
   });
   resetTurnstileAfterSubmission(window.turnstile, turnstileWidgetId.value, result.submitted);
 
@@ -175,22 +184,22 @@ onBeforeUnmount(() => {
 
         <div class="panel-wrap">
           <div class="panel panel-card panel-card--raised">
-            <form ref="formElement" action="/contact-form" method="POST" class="fields" @submit.prevent="submit">
+            <form ref="formElement" class="fields" @submit.prevent="submit">
               <div class="field-grid">
                 <div class="field form-field">
                   <label for="name" class="form-label">Name</label>
-                  <input id="name" v-model="form.name" name="name" type="text" required class="input form-input form-input--quiet" />
+                  <input id="name" v-model="form.name" name="name" type="text" required :maxlength="FIELD_LIMITS.name" class="input form-input form-input--quiet" />
                 </div>
                 <div class="field form-field">
                   <label for="email" class="form-label">Email</label>
-                  <input id="email" v-model="form.email" name="email" autocomplete="email" required type="email" class="input form-input form-input--quiet" />
+                  <input id="email" v-model="form.email" name="email" autocomplete="email" required type="email" :maxlength="FIELD_LIMITS.email" class="input form-input form-input--quiet" />
                 </div>
               </div>
 
               <div class="field form-field">
                 <label for="category" class="form-label">What can we help with?</label>
                 <select id="category" v-model="form.category" name="category" class="input form-input form-input--quiet select">
-                  <option v-for="option in contactOptions" :key="option" :value="option">
+                  <option v-for="option in CONTACT_CATEGORIES" :key="option" :value="option">
                     {{ option }}
                   </option>
                 </select>
@@ -198,7 +207,7 @@ onBeforeUnmount(() => {
 
               <div class="field form-field">
                 <label for="message" class="form-label">Your message</label>
-                <textarea id="message" v-model="form.message" name="message" required rows="6" class="input form-input form-input--quiet message" />
+                <textarea id="message" v-model="form.message" name="message" required rows="6" :maxlength="FIELD_LIMITS.message" class="input form-input form-input--quiet message" />
               </div>
 
               <div ref="turnstileContainer" class="cf-turnstile"></div>
