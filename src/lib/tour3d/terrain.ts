@@ -39,10 +39,10 @@ const PINE_FLOOR = new THREE.Color('#4a6636');
 const COLORADO_RED_ROCK = new THREE.Color('#cf6137');
 const DEEP_SANDSTONE = new THREE.Color('#ad4726');
 const BUFF_SANDSTONE = new THREE.Color('#db7c4a');
-const URBAN_GROUND = new THREE.Color('#c8c4ae');
-const URBAN_GRASS = new THREE.Color('#b6ba98');
-const URBAN_SCRUB = new THREE.Color('#9fa889');
-const PARK_TURF = new THREE.Color('#99ab86');
+const URBAN_GROUND = new THREE.Color('#beb98c');
+const URBAN_GRASS = new THREE.Color('#a4ae70');
+const URBAN_SCRUB = new THREE.Color('#869762');
+const PARK_TURF = new THREE.Color('#87a465');
 
 const SCRATCH_A = new THREE.Color();
 const SCRATCH_B = new THREE.Color();
@@ -125,20 +125,20 @@ function computeFacetColor(cx: number, cz: number, y: number, slope: number, ny:
       out.lerp(SCRATCH_A, rockT);
     }
   } else {
-    // Softly desaturated, lower-contrast neighborhood ground so Ute Valley Park reads clearly as the vibrant hero!
-    out.lerp(URBAN_GRASS, 0.34);
+    // Gently softened neighborhood ground (50% back toward warm foothills tones while still framing the park)
+    out.lerp(URBAN_GRASS, 0.33);
     if (lc.canopy > 0.24) {
-      out.lerp(URBAN_SCRUB, Math.min(0.45, lc.canopy * 0.62));
+      out.lerp(URBAN_SCRUB, Math.min(0.5, lc.canopy * 0.68));
     }
     if (lc.isTurf) {
-      out.lerp(PARK_TURF, 0.36);
+      out.lerp(PARK_TURF, 0.4);
     }
-    if (slope > 0.28 || lc.rock > 0.62) {
-      out.lerp(BUFF_SANDSTONE, Math.min(0.42, Math.max((slope - 0.28) * 1.6, (lc.rock - 0.58) * 0.75)));
+    if (slope > 0.27 || lc.rock > 0.6) {
+      out.lerp(BUFF_SANDSTONE, Math.min(0.55, Math.max((slope - 0.27) * 2.0, (lc.rock - 0.55) * 0.9)));
     }
   }
 
-  const lumaShift = (lc.luma - 0.42) * (insidePark ? 0.12 : 0.06);
+  const lumaShift = (lc.luma - 0.42) * (insidePark ? 0.12 : 0.09);
   out.getHSL(SCRATCH_HSL);
   const elevGlow = Math.min(0.035, Math.max(-0.03, (y - 60) * 0.00022));
   if (insidePark) {
@@ -149,9 +149,9 @@ function computeFacetColor(cx: number, cz: number, y: number, slope: number, ny:
     );
   } else {
     out.setHSL(
-      SCRATCH_HSL.h + (jitter - 0.5) * 0.008,
-      Math.max(0.09, Math.min(0.26, SCRATCH_HSL.s * 0.62)),
-      Math.max(0.48, Math.min(0.74, SCRATCH_HSL.l * 0.96 + 0.04 + lumaShift + (jitter - 0.5) * 0.032)),
+      SCRATCH_HSL.h + (jitter - 0.5) * 0.01,
+      Math.max(0.16, Math.min(0.44, SCRATCH_HSL.s * 0.84)),
+      Math.max(0.36, Math.min(0.7, SCRATCH_HSL.l * 0.975 + 0.008 + lumaShift + (jitter - 0.5) * 0.042)),
     );
   }
 }

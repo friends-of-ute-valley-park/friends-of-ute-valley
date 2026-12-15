@@ -1276,9 +1276,9 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
     return mesh;
   }
 
-  // Muted, lower-contrast neighborhood house palette so Ute Valley Park stands out crisply against Rockrimmon & Tech Center
-  const walls = instances(cube, [0xece6d8, 0xded9ce, 0xd1d6d8, 0xdfd4c3]);
-  const roofs = instances(hip, [0x7e8a96, 0x767578, 0xb08b7d, 0x99877d, 0x8a958a]);
+  // Gently softened neighborhood house palette (50% muted vs park so Rockrimmon & Tech Center stay warm without overpowering the park)
+  const walls = instances(cube, [0xf5e8d2, 0xe0d9ca, 0xc5d0d5, 0xdecaae]);
+  const roofs = instances(hip, [0x697a8d, 0x5f5e61, 0xb57660, 0x907464, 0x7f8f7f]);
   const transform = new THREE.Object3D();
   let settled = false;
 
