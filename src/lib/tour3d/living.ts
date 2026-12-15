@@ -384,6 +384,9 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
     transparent: true,
     opacity: 0.32,
     depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   const herds: Array<Array<[number, number]>> = [
     [
@@ -551,9 +554,13 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
       },
       true,
     );
-    attach(root, birdBody);
+    // High-altitude hawks are narrower than a shadow-map texel (~2.7m), so disable shadow casting to prevent clipped/flickering ground artifacts
+    const bodyMesh = attach(root, birdBody);
     leftWing = attach(root, wings[0]);
     rightWing = attach(root, wings[1]);
+    bodyMesh.castShadow = false;
+    leftWing.castShadow = false;
+    rightWing.castShadow = false;
   }
 
   function updateBuild(progress: number): void {

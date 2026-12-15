@@ -498,6 +498,8 @@ export function buildProps(
   batch('Clouds', cloudGeo, clouds);
 
   const cloudMesh = batches[batches.length - 1].mesh;
+  cloudMesh.castShadow = false;
+  cloudMesh.receiveShadow = false;
   const transform = new THREE.Object3D();
   let settled = false;
 
