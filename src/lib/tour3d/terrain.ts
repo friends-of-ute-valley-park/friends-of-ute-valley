@@ -1,0 +1,525 @@
+import * as THREE from 'three';
+import { createRng } from './projection';
+import type { TerrainSampler, WorldLayerHandle } from './types';
+
+export interface TerrainHandle extends WorldLayerHandle {
+  group: THREE.Group;
+  setReveal(value: number): void;
+  getSurfaceHeight(x: number, z: number): number;
+}
+
+interface FacetMeshOptions {
+  centerX: number;
+  centerZ: number;
+  widthM: number;
+  depthM: number;
+  cols: number;
+  rows: number;
+  jitterFrac: number;
+  sampler: TerrainSampler;
+  isOuter: boolean;
+  cutoutHalfW?: number;
+  cutoutHalfD?: number;
+  seed: number;
+}
+
+// Hoisted palette constants & scratch colors (eliminates ~900,000 Color allocations during boot!)
+const FOOTHILLS_GOLD = new THREE.Color('#c5b672');
+const SUNLIT_SALMON = new THREE.Color('#d4895e');
+const WARM_SIENNA = new THREE.Color('#b46646');
+const SAGE_MOUNTAIN = new THREE.Color('#8a9888');
+const DISTANT_ALPINE = new THREE.Color('#8c9aa6');
+const PIKES_GRANITE = new THREE.Color('#b59894');
+const ALPINE_SNOW = new THREE.Color('#f2f6fa');
+
+const SUNLIT_MEADOW = new THREE.Color('#c6b668');
+const SUMMER_GRASS = new THREE.Color('#98a856');
+const SAGE_SCRUB = new THREE.Color('#748d46');
+const PINE_FLOOR = new THREE.Color('#4a6636');
+const COLORADO_RED_ROCK = new THREE.Color('#cf6137');
+const DEEP_SANDSTONE = new THREE.Color('#ad4726');
+const BUFF_SANDSTONE = new THREE.Color('#db7c4a');
+const URBAN_GROUND = new THREE.Color('#c8c4ae');
+const URBAN_GRASS = new THREE.Color('#b6ba98');
+const URBAN_SCRUB = new THREE.Color('#9fa889');
+const PARK_TURF = new THREE.Color('#99ab86');
+
+const SCRATCH_A = new THREE.Color();
+const SCRATCH_B = new THREE.Color();
+const SCRATCH_HSL = { h: 0, s: 0, l: 0 };
+
+function hash2D(x: number, z: number): number {
+  const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+function smoothNoise2D(x: number, z: number): number {
+  const xi = Math.floor(x);
+  const zi = Math.floor(z);
+  const xf = x - xi;
+  const zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf);
+  const v = zf * zf * (3 - 2 * zf);
+  const a = hash2D(xi, zi);
+  const b = hash2D(xi + 1, zi);
+  const c = hash2D(xi, zi + 1);
+  const d = hash2D(xi + 1, zi + 1);
+  return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v;
+}
+
+function computeFacetColor(cx: number, cz: number, y: number, slope: number, ny: number, sampler: TerrainSampler, isOuter: boolean, jitter: number, out: THREE.Color): void {
+  const rawElev = sampler.getRawElevation(cx, cz);
+
+  if (isOuter) {
+    const distFromOrigin = Math.hypot(cx, cz);
+    const westness = Math.max(0, Math.min(1, (-cx - 1200) / 14000));
+    const elevFactor = Math.max(0, Math.min(1, (rawElev - 1950) / 1500));
+    const steepness = Math.max(0, Math.min(1, (slope - 0.14) / 0.45));
+
+    out.copy(FOOTHILLS_GOLD);
+    if (elevFactor > 0.06 || westness > 0.08) {
+      const mtnMix = Math.min(1, elevFactor * 1.15 + westness * 0.48);
+      SCRATCH_A.copy(SUNLIT_SALMON).lerp(WARM_SIENNA, steepness * 0.6);
+      SCRATCH_B.copy(SAGE_MOUNTAIN).lerp(DISTANT_ALPINE, Math.min(1, elevFactor * 0.88 + distFromOrigin / 26000));
+      SCRATCH_A.lerp(SCRATCH_B, Math.max(0, Math.min(0.8, (elevFactor - 0.34) * 1.4 + (1 - ny) * 0.18)));
+      out.lerp(SCRATCH_A, mtnMix);
+    }
+    if (rawElev > 3450) {
+      const graniteMix = Math.max(0, Math.min(1, (rawElev - 3450) / 380));
+      out.lerp(PIKES_GRANITE, graniteMix * 0.65);
+    }
+    if (rawElev > 3720) {
+      const snowMix = Math.max(0, Math.min(1, (rawElev - 3720) / 360)) * Math.max(0.35, Math.min(1, ny * 1.25));
+      out.lerp(ALPINE_SNOW, snowMix * 0.88);
+    }
+
+    out.getHSL(SCRATCH_HSL);
+    out.setHSL(SCRATCH_HSL.h + (jitter - 0.5) * 0.015, Math.min(0.64, SCRATCH_HSL.s), Math.max(0.28, Math.min(0.76, SCRATCH_HSL.l + (jitter - 0.5) * 0.055)));
+    return;
+  }
+
+  const lc = sampler.sampleLandcover(cx, cz);
+  const insidePark = sampler.isInsidePark(cx, cz);
+
+  const hogbackLineDist = Math.abs((cx + 520) * 0.88 - (cz + 180) * 0.47);
+  const nearHogback = insidePark && (hogbackLineDist < 340 || (cx > -950 && cx < 450 && cz > -550 && cz < 650));
+
+  out.copy(insidePark ? SUNLIT_MEADOW : URBAN_GROUND);
+
+  if (insidePark) {
+    out.lerp(SUMMER_GRASS, 0.38 + (lc.scrub > 0.12 ? 0.22 : 0));
+
+    const scrubMix = Math.min(1, lc.scrub * 0.92 + (lc.canopy > 0.18 ? 0.28 : 0));
+    out.lerp(SAGE_SCRUB, scrubMix * 0.72);
+
+    if (lc.canopy > 0.2) {
+      out.lerp(PINE_FLOOR, Math.min(0.88, (lc.canopy - 0.18) * 1.2));
+    }
+
+    const rockStrength = Math.max(0, (slope - 0.18) * 3.2) + lc.rock * (nearHogback ? 1.05 : 0.62) + (nearHogback && slope > 0.14 ? 0.42 : 0);
+
+    if (rockStrength > 0.36) {
+      const rockT = Math.min(1, (rockStrength - 0.36) * 1.4);
+      SCRATCH_A.copy(COLORADO_RED_ROCK).lerp(BUFF_SANDSTONE, Math.max(0, (jitter - 0.45) * 0.8));
+      SCRATCH_A.lerp(DEEP_SANDSTONE, Math.min(0.8, slope * 1.35));
+      out.lerp(SCRATCH_A, rockT);
+    }
+  } else {
+    // Softly desaturated, lower-contrast neighborhood ground so Ute Valley Park reads clearly as the vibrant hero!
+    out.lerp(URBAN_GRASS, 0.34);
+    if (lc.canopy > 0.24) {
+      out.lerp(URBAN_SCRUB, Math.min(0.45, lc.canopy * 0.62));
+    }
+    if (lc.isTurf) {
+      out.lerp(PARK_TURF, 0.36);
+    }
+    if (slope > 0.28 || lc.rock > 0.62) {
+      out.lerp(BUFF_SANDSTONE, Math.min(0.42, Math.max((slope - 0.28) * 1.6, (lc.rock - 0.58) * 0.75)));
+    }
+  }
+
+  const lumaShift = (lc.luma - 0.42) * (insidePark ? 0.12 : 0.06);
+  out.getHSL(SCRATCH_HSL);
+  const elevGlow = Math.min(0.035, Math.max(-0.03, (y - 60) * 0.00022));
+  if (insidePark) {
+    out.setHSL(
+      SCRATCH_HSL.h + (jitter - 0.5) * 0.012,
+      Math.max(0.24, Math.min(0.7, SCRATCH_HSL.s + 0.06)),
+      Math.max(0.25, Math.min(0.76, SCRATCH_HSL.l + lumaShift + elevGlow + (jitter - 0.5) * 0.055)),
+    );
+  } else {
+    out.setHSL(
+      SCRATCH_HSL.h + (jitter - 0.5) * 0.008,
+      Math.max(0.09, Math.min(0.26, SCRATCH_HSL.s * 0.62)),
+      Math.max(0.48, Math.min(0.74, SCRATCH_HSL.l * 0.96 + 0.04 + lumaShift + (jitter - 0.5) * 0.032)),
+    );
+  }
+}
+
+function buildFacetedTerrainGeometry(opts: FacetMeshOptions): THREE.BufferGeometry {
+  const { centerX, centerZ, widthM, depthM, cols, rows, jitterFrac, sampler, isOuter, cutoutHalfW, cutoutHalfD, seed } = opts;
+  const rng = createRng(seed);
+
+  const minX = centerX - widthM / 2;
+  const minZ = centerZ - depthM / 2;
+  const cellW = widthM / (cols - 1);
+  const cellD = depthM / (rows - 1);
+
+  const vx = new Float32Array(cols * rows);
+  const vy = new Float32Array(cols * rows);
+  const vz = new Float32Array(cols * rows);
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const idx = r * cols + c;
+      let x = minX + c * cellW;
+      let z = minZ + r * cellD;
+
+      const isBorder = r === 0 || r === rows - 1 || c === 0 || c === cols - 1;
+      const nearCutout = cutoutHalfW !== undefined && cutoutHalfD !== undefined && Math.abs(x) < cutoutHalfW + cellW * 1.4 && Math.abs(z) < cutoutHalfD + cellD * 1.4;
+
+      if (!isBorder && !nearCutout) {
+        x += (rng() - 0.5) * cellW * jitterFrac * 2;
+        z += (rng() - 0.5) * cellD * jitterFrac * 2;
+      }
+
+      let y = sampler.getHeight(x, z);
+      if (isOuter && cutoutHalfW !== undefined && cutoutHalfD !== undefined) {
+        if (Math.abs(x) < cutoutHalfW - 40 && Math.abs(z) < cutoutHalfD - 40) {
+          y -= 28;
+        }
+      }
+
+      vx[idx] = x;
+      vy[idx] = y;
+      vz[idx] = z;
+    }
+  }
+
+  const maxTris = (rows - 1) * (cols - 1) * 2;
+  const positions = new Float32Array(maxTris * 9);
+  const colors = new Float32Array(maxTris * 9);
+  const barycentrics = new Float32Array(maxTris * 9);
+  const reveals = new Float32Array(maxTris * 3);
+  let triCount = 0;
+
+  const colorTmp = new THREE.Color();
+
+  function emitTriangle(i0: number, i1: number, i2: number): void {
+    const x0 = vx[i0];
+    const y0 = vy[i0];
+    const z0 = vz[i0];
+    const x1 = vx[i1];
+    const y1 = vy[i1];
+    const z1 = vz[i1];
+    const x2 = vx[i2];
+    const y2 = vy[i2];
+    const z2 = vz[i2];
+
+    const cx = (x0 + x1 + x2) / 3;
+    const cy = (y0 + y1 + y2) / 3;
+    const cz = (z0 + z1 + z2) / 3;
+
+    if (isOuter && cutoutHalfW !== undefined && cutoutHalfD !== undefined) {
+      const margin = cellW * 0.75;
+      if (Math.abs(cx) < cutoutHalfW - margin && Math.abs(cz) < cutoutHalfD - margin) {
+        return;
+      }
+    }
+
+    const abx = x1 - x0;
+    const aby = y1 - y0;
+    const abz = z1 - z0;
+    const acx = x2 - x0;
+    const acy = y2 - y0;
+    const acz = z2 - z0;
+    const nx = aby * acz - abz * acy;
+    const ny = abz * acx - abx * acz;
+    const nz = abx * acy - aby * acx;
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+
+    const slope = sampler.getSlope(cx, cz);
+    const facetJitter = hash2D(cx * 0.017, cz * 0.017);
+    computeFacetColor(cx, cz, cy, slope, Math.abs(ny / nLen), sampler, isOuter, facetJitter, colorTmp);
+
+    const radialDist = Math.hypot(cx + 120, cz + 80);
+    const waveNorm = isOuter ? 0.42 + Math.min(0.5, (radialDist - 2200) / 22000) : Math.min(0.46, radialDist / 3800);
+    const organicNoise = smoothNoise2D(cx * 0.0009, cz * 0.0009) * 0.16 + facetJitter * 0.12;
+    const revealAt = Math.max(0.02, Math.min(0.94, waveNorm + organicNoise - 0.08));
+
+    const pOff = triCount * 9;
+    positions[pOff] = x0;
+    positions[pOff + 1] = y0;
+    positions[pOff + 2] = z0;
+    positions[pOff + 3] = x1;
+    positions[pOff + 4] = y1;
+    positions[pOff + 5] = z1;
+    positions[pOff + 6] = x2;
+    positions[pOff + 7] = y2;
+    positions[pOff + 8] = z2;
+
+    const cr = colorTmp.r;
+    const cg = colorTmp.g;
+    const cb = colorTmp.b;
+    colors[pOff] = cr;
+    colors[pOff + 1] = cg;
+    colors[pOff + 2] = cb;
+    colors[pOff + 3] = cr;
+    colors[pOff + 4] = cg;
+    colors[pOff + 5] = cb;
+    colors[pOff + 6] = cr;
+    colors[pOff + 7] = cg;
+    colors[pOff + 8] = cb;
+
+    barycentrics[pOff] = 1;
+    barycentrics[pOff + 4] = 1;
+    barycentrics[pOff + 8] = 1;
+
+    const rOff = triCount * 3;
+    reveals[rOff] = revealAt;
+    reveals[rOff + 1] = revealAt;
+    reveals[rOff + 2] = revealAt;
+    triCount++;
+  }
+
+  for (let r = 0; r < rows - 1; r++) {
+    for (let c = 0; c < cols - 1; c++) {
+      const i00 = r * cols + c;
+      const i10 = r * cols + (c + 1);
+      const i01 = (r + 1) * cols + c;
+      const i11 = (r + 1) * cols + (c + 1);
+
+      if (rng() > 0.5) {
+        emitTriangle(i00, i01, i10);
+        emitTriangle(i10, i01, i11);
+      } else {
+        emitTriangle(i00, i01, i11);
+        emitTriangle(i00, i11, i10);
+      }
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  const finalPositions = triCount === maxTris ? positions : positions.subarray(0, triCount * 9);
+  const finalColors = triCount === maxTris ? colors : colors.subarray(0, triCount * 9);
+  const finalBary = triCount === maxTris ? barycentrics : barycentrics.subarray(0, triCount * 9);
+  const finalReveals = triCount === maxTris ? reveals : reveals.subarray(0, triCount * 3);
+  geo.setAttribute('position', new THREE.BufferAttribute(finalPositions, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(finalColors, 3));
+  geo.setAttribute('aBarycentric', new THREE.BufferAttribute(finalBary, 3));
+  geo.setAttribute('aFacetReveal', new THREE.BufferAttribute(finalReveals, 1));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+function createTerrainRevealMaterial(revealUniform: { value: number }, wireThickness: number, isOuter: boolean): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    flatShading: true,
+    roughness: isOuter ? 0.96 : 0.9,
+    metalness: 0.0,
+    polygonOffset: isOuter,
+    polygonOffsetFactor: isOuter ? 2 : 0,
+    polygonOffsetUnits: isOuter ? 2 : 0,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uReveal = revealUniform;
+    shader.uniforms.uWireThickness = { value: wireThickness };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+attribute vec3 aBarycentric;
+attribute float aFacetReveal;
+varying vec3 vBarycentric;
+varying float vFacetReveal;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vBarycentric = aBarycentric;
+vFacetReveal = aFacetReveal;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uReveal;
+uniform float uWireThickness;
+varying vec3 vBarycentric;
+varying float vFacetReveal;`,
+      )
+      .replace(
+        '#include <dithering_fragment>',
+        `#include <dithering_fragment>
+vec3 viewDirW = normalize(vViewPosition);
+float fresnelRim = pow(1.0 - max(dot(normal, viewDirW), 0.0), 3.2);
+float litLuma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
+float celBand = smoothstep(0.50, 0.68, litLuma);
+gl_FragColor.rgb += gl_FragColor.rgb * celBand * 0.09;
+gl_FragColor.rgb += vec3(1.0, 0.93, 0.78) * fresnelRim * 0.11;
+
+float revealBand = 0.14;
+float shadedT = smoothstep(vFacetReveal - revealBand * 0.35, vFacetReveal + revealBand * 0.65, uReveal);
+if (uReveal <= 0.001) shadedT = 0.0;
+if (uReveal >= 0.999) shadedT = 1.0;
+
+if (shadedT < 0.999) {
+  vec3 d = fwidth(vBarycentric);
+  vec3 a3 = smoothstep(vec3(0.0), d * uWireThickness, vBarycentric);
+  float edgeFactor = min(min(a3.x, a3.y), a3.z);
+
+  vec3 paperColor = vec3(0.985, 0.982, 0.968);
+  vec3 inkColor = vec3(0.14, 0.16, 0.19);
+  vec3 wireframeCol = mix(inkColor, paperColor, edgeFactor);
+
+  float waveEdge = sin(shadedT * 3.14159265) * (1.0 - edgeFactor);
+  vec3 mixed = mix(wireframeCol, gl_FragColor.rgb, shadedT);
+  mixed = mix(mixed, vec3(0.88, 0.52, 0.28), waveEdge * 0.42);
+  gl_FragColor.rgb = mixed;
+}`,
+      );
+  };
+
+  mat.customProgramCacheKey = () => `ute-terrain-reveal-${isOuter ? 'outer' : 'inner'}`;
+  return mat;
+}
+
+export function buildTerrain(sampler: TerrainSampler): TerrainHandle {
+  const group = new THREE.Group();
+  group.name = 'terrain';
+
+  const revealUniform = { value: 0 };
+
+  const innerGeo = buildFacetedTerrainGeometry({
+    centerX: 0,
+    centerZ: 0,
+    widthM: 5200,
+    depthM: 5200,
+    cols: 156,
+    rows: 156,
+    jitterFrac: 0.24,
+    sampler,
+    isOuter: false,
+    seed: 1337,
+  });
+  const innerMat = createTerrainRevealMaterial(revealUniform, 1.15, false);
+  const innerMesh = new THREE.Mesh(innerGeo, innerMat);
+  innerMesh.receiveShadow = true;
+  innerMesh.castShadow = false;
+  innerMesh.name = 'terrain-inner';
+  group.add(innerMesh);
+
+  // Zero-allocation numeric spatial hash + direct 2D barycentric intersection over inner terrain triangles
+  const posAttr = innerGeo.getAttribute('position');
+  const posArr = posAttr.array;
+  const cellSize = 64;
+  const triCells = new Map<number, number[]>();
+
+  for (let i = 0; i < posAttr.count; i += 3) {
+    const o = i * 3;
+    const x0 = posArr[o];
+    const z0 = posArr[o + 2];
+    const x1 = posArr[o + 3];
+    const z1 = posArr[o + 5];
+    const x2 = posArr[o + 6];
+    const z2 = posArr[o + 8];
+    const minCx = Math.floor(Math.min(x0, x1, x2) / cellSize);
+    const maxCx = Math.floor(Math.max(x0, x1, x2) / cellSize);
+    const minCz = Math.floor(Math.min(z0, z1, z2) / cellSize);
+    const maxCz = Math.floor(Math.max(z0, z1, z2) / cellSize);
+    for (let cx = minCx; cx <= maxCx; cx++) {
+      for (let cz = minCz; cz <= maxCz; cz++) {
+        const key = (cx + 1024) * 2048 + (cz + 1024);
+        let bucket = triCells.get(key);
+        if (!bucket) {
+          bucket = [];
+          triCells.set(key, bucket);
+        }
+        bucket.push(o);
+      }
+    }
+  }
+
+  function getSurfaceHeight(x: number, z: number): number {
+    const key = (Math.floor(x / cellSize) + 1024) * 2048 + (Math.floor(z / cellSize) + 1024);
+    const bucket = triCells.get(key);
+    if (bucket) {
+      for (let i = 0; i < bucket.length; i++) {
+        const o = bucket[i];
+        const ax = posArr[o];
+        const az = posArr[o + 2];
+        const bx = posArr[o + 3];
+        const bz = posArr[o + 5];
+        const cx = posArr[o + 6];
+        const cz = posArr[o + 8];
+
+        const v0x = cx - ax;
+        const v0z = cz - az;
+        const v1x = bx - ax;
+        const v1z = bz - az;
+        const v2x = x - ax;
+        const v2z = z - az;
+
+        const denom = v0x * v1z - v1x * v0z;
+        if (Math.abs(denom) < 1e-8) continue;
+        const invDenom = 1 / denom;
+        const u = (v2x * v1z - v1x * v2z) * invDenom;
+        if (u < -1e-5 || u > 1 + 1e-5) continue;
+        const v = (v0x * v2z - v2x * v0z) * invDenom;
+        if (v < -1e-5 || u + v > 1 + 1e-5) continue;
+
+        const ay = posArr[o + 1];
+        const by = posArr[o + 4];
+        const cy = posArr[o + 7];
+        return ay + u * (cy - ay) + v * (by - ay);
+      }
+    }
+    return sampler.getHeight(x, z);
+  }
+
+  const outerGeo = buildFacetedTerrainGeometry({
+    centerX: -5500,
+    centerZ: 0,
+    widthM: 36000,
+    depthM: 36000,
+    cols: 118,
+    rows: 118,
+    jitterFrac: 0.22,
+    sampler,
+    isOuter: true,
+    cutoutHalfW: 2560,
+    cutoutHalfD: 2560,
+    seed: 7331,
+  });
+  const outerMat = createTerrainRevealMaterial(revealUniform, 1.05, true);
+  const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+  outerMesh.receiveShadow = true;
+  outerMesh.name = 'terrain-outer';
+  group.add(outerMesh);
+
+  let forcedWireframe = false;
+
+  return {
+    group,
+    getSurfaceHeight,
+    setReveal(value: number) {
+      revealUniform.value = forcedWireframe ? 0 : Math.max(0, Math.min(1, value));
+    },
+    updateBuild(buildProgress: number) {
+      if (forcedWireframe) {
+        revealUniform.value = 0;
+        return;
+      }
+      const t = Math.max(0, Math.min(1, (buildProgress - 0.06) / 0.56));
+      revealUniform.value = t;
+    },
+    setWireframeOnly(wireframeOnly: boolean) {
+      forcedWireframe = wireframeOnly;
+      if (wireframeOnly) revealUniform.value = 0;
+    },
+  };
+}

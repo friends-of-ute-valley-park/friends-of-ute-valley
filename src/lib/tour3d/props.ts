@@ -1,0 +1,328 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { computeDropState, createRng } from './projection';
+import type { OsmRoad, TerrainSampler, WorldLayerHandle } from './types';
+
+export interface ParkingSpotInput {
+  x: number;
+  z: number;
+  angle: number;
+  isBus?: boolean;
+}
+
+export interface AvoidBox {
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+export interface PropsHandle extends WorldLayerHandle {
+  group: THREE.Group;
+}
+
+const pine = ['#316031', '#3d7038', '#275029', '#487c3e'];
+const sage = ['#67873f', '#7a9749', '#567537', '#89a152'];
+const sandstone = ['#cf663b', '#dc794a', '#b9512d', '#c76c42'];
+const paint = ['#db3435', '#2365cf', '#fff4df', '#acbdc5', '#83a886', '#efb425', '#db6527'];
+
+export function vehicleGeometry(index: number, bus = false): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const body = bus ? '#f3ba24' : paint[index % paint.length];
+  const glass = '#23394a';
+  function block(color: string, x: number, y: number, z: number, w: number, h: number, d: number, taper = 1): void {
+    const g = new THREE.BoxGeometry(w, h, d);
+    const p = g.attributes.position;
+    const colors: number[] = [];
+    const tint = new THREE.Color(color);
+    for (let i = 0; i < p.count; i++) {
+      if (p.getY(i) > 0) p.setXYZ(i, p.getX(i) * taper, p.getY(i), p.getZ(i) * taper);
+      colors.push(tint.r, tint.g, tint.b);
+    }
+    g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    parts.push(g.translate(x, y, z));
+  }
+  const length = bus ? 16 : 7.5;
+  const width = bus ? 4.4 : 3.6;
+  block(body, 0, bus ? 1.6 : 1.15, 0, width, bus ? 2.1 : 1.45, length);
+  if (bus) {
+    block(glass, 0, 3.55, -1.1, 4.3, 1.8, 13.7);
+    block(body, 0, 4.65, -1.1, 4.45, 0.45, 13.8);
+    for (let z = -7.8; z < 6; z += 1.9) block(body, 0, 3.55, z, 4.36, 1.8, 0.21);
+    block(glass, 0, 2.3, -1.1, 4.46, 0.22, 13.7);
+  } else {
+    block(glass, 0, 2.4, -0.28, 3.39, 1.12, 4.85, 0.69);
+    block(body, 0, 3, -0.28, 2.45, 0.22, 3.46);
+  }
+  for (const side of [-1, 1]) {
+    for (const end of [-1, 1]) {
+      const r = bus ? 0.93 : 0.66;
+      block('#24252b', side * width * 0.46, r, end * length * 0.31, 0.58, 2 * r, 2 * r);
+      block(end > 0 ? '#fff9c4' : '#a22019', side * width * 0.33, bus ? 1.7 : 1.3, (end * length) / 2, 0.73, 0.38, 0.12);
+    }
+  }
+  return mergeGeometries(parts);
+}
+
+function trailIndex(trails: Array<{ points: THREE.Vector3[] }>, parking: ParkingSpotInput[], roads: OsmRoad[]): (x: number, z: number, extraRadius?: number) => boolean {
+  const cells = new Map<number, Array<{ x: number; z: number; radius: number }>>();
+  function add(x: number, z: number, radius: number): void {
+    const key = Math.floor(x / 16) * 65536 + Math.floor(z / 16);
+    let bucket = cells.get(key);
+    if (!bucket) {
+      bucket = [];
+      cells.set(key, bucket);
+    }
+    bucket.push({ x, z, radius });
+  }
+  for (const { points } of trails) {
+    if (points.length) add(points[0].x, points[0].z, 13);
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      const n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 8);
+      for (let j = 1; j <= n; j++) add(a.x + ((b.x - a.x) * j) / n, a.z + ((b.z - a.z) * j) / n, 13);
+    }
+  }
+  for (const { kind, points } of roads) {
+    if (kind === 'path' || points.length < 2) continue;
+    const major = kind === 'motorway' || kind === 'trunk' || kind === 'primary' || kind === 'secondary' || kind === 'tertiary';
+    const roadRadius = major ? 22 : 16;
+    add(points[0][0], points[0][1], roadRadius);
+    for (let i = 1; i < points.length; i++) {
+      const [ax, az] = points[i - 1];
+      const [bx, bz] = points[i];
+      const n = Math.ceil(Math.hypot(bx - ax, bz - az) / 8);
+      for (let j = 1; j <= n; j++) add(ax + ((bx - ax) * j) / n, az + ((bz - az) * j) / n, roadRadius);
+    }
+  }
+  for (const spot of parking) add(spot.x, spot.z, 16);
+  return (x: number, z: number, extraRadius = 0): boolean => {
+    const key = Math.floor(x / 16) * 65536 + Math.floor(z / 16);
+    const span = extraRadius > 8 ? 2 : 1;
+    for (let i = -span; i <= span; i++) {
+      for (let j = -span; j <= span; j++) {
+        const near = cells.get(key + i * 65536 + j);
+        if (near?.some((p) => (x - p.x) ** 2 + (z - p.z) ** 2 <= (p.radius + extraRadius) ** 2)) return true;
+      }
+    }
+    return false;
+  };
+}
+
+function lightFoliage(shader: THREE.WebGLProgramParametersWithUniforms): void {
+  shader.fragmentShader = shader.fragmentShader.replace(
+    '#include <opaque_fragment>',
+    `
+      vec3 sunDir = mat3(viewMatrix) * normalize(vec3(0.65, 0.55, 0.52));
+      vec3 rimDir = mat3(viewMatrix) * normalize(vec3(-0.72, 0.35, -0.58));
+      vec3 V = normalize(vViewPosition);
+      float edge = pow(1.0 - clamp(dot(normal, V), 0.0, 1.0), 2.5);
+      float backlight = pow(max(dot(-V, sunDir), 0.0), 2.0) * max(dot(-normal, sunDir), 0.0);
+      outgoingLight += vec3(0.28, 0.44, 0.08) * backlight;
+      outgoingLight += vec3(0.42, 0.34, 0.16) * edge * max(dot(normal, rimDir), 0.0);
+      #include <opaque_fragment>
+    `,
+  );
+}
+
+interface Placement {
+  x: number;
+  y: number;
+  z: number;
+  angle: number;
+  size: THREE.Vector3;
+  startAt: number;
+  height: number;
+  tint: number;
+}
+
+export function buildProps(sampler: TerrainSampler, trailPoints: Array<{ points: THREE.Vector3[] }>, parkingSpots: ParkingSpotInput[], avoidBoxes: AvoidBox[], roads: OsmRoad[] = []): PropsHandle {
+  const group = new THREE.Group();
+  const rng = createRng(5280);
+  const range = (a: number, b: number): number => a + rng() * (b - a);
+  const blocked = trailIndex(trailPoints, parkingSpots, roads);
+
+  function placement(x: number, z: number, size: THREE.Vector3, startAt: number, angle = range(0, Math.PI * 2), y = sampler.getHeight(x, z)): Placement {
+    return { x, y, z, angle, size, startAt, height: range(110, 240), tint: rng() };
+  }
+
+  const batches: Array<{ mesh: THREE.InstancedMesh; items: Placement[] }> = [];
+  const colTmp = new THREE.Color();
+
+  function batch(name: string, geometry: THREE.BufferGeometry, items: Placement[], palette?: string[]): void {
+    if (!items.length) return;
+    const material = new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: !palette });
+    if (palette === pine || palette === sage) material.onBeforeCompile = lightFoliage;
+    const mesh = new THREE.InstancedMesh(geometry, material, items.length);
+    mesh.name = name;
+    mesh.castShadow = mesh.receiveShadow = true;
+    mesh.frustumCulled = false;
+    if (palette) {
+      for (let i = 0; i < items.length; i++) {
+        colTmp.set(palette[Math.floor(items[i].tint * palette.length)]);
+        mesh.setColorAt(i, colTmp);
+      }
+    }
+    batches.push({ mesh, items });
+    group.add(mesh);
+  }
+
+  const trees: Placement[] = [];
+  const bushes: Placement[] = [];
+  const rocks: Placement[] = [];
+
+  function scatter(kind: 'pine' | 'yard' | 'oak' | 'rock', count: number): void {
+    let remaining = count;
+    for (let tries = 0; remaining > 0 && tries < 150000; tries++) {
+      const yard = kind === 'yard';
+      const x = range(-1510, 1940);
+      const z = range(-1460, 1120);
+      if (sampler.isInsidePark(x, z) === yard || blocked(x, z, kind === 'rock' ? 9 : 2)) continue;
+      let inAvoid = false;
+      for (const b of avoidBoxes) {
+        if (x >= b.minX - 5 && x <= b.maxX + 5 && z >= b.minZ - 5 && z <= b.maxZ + 5) {
+          inAvoid = true;
+          break;
+        }
+      }
+      if (inAvoid) continue;
+
+      const lc = sampler.sampleLandcover(x, z);
+      if (kind === 'rock') {
+        const pinon = x >= -950 && x <= -680 && z >= 360 && z <= 620;
+        const slope = sampler.getSlope(x, z);
+        if (!pinon && lc.rock < 0.34 && slope < 0.22) continue;
+        if (rng() > Math.max(lc.rock, slope, pinon ? 0.72 : 0)) continue;
+        const r = range(3, 10);
+        rocks.push(placement(x, z, new THREE.Vector3(r, r * range(0.55, 1.45), r * 0.78), range(0.26, 0.54), range(-0.95, -0.25)));
+      } else if (kind === 'oak') {
+        if (lc.scrub < 0.26 && lc.canopy < 0.22 && lc.rock < 0.35) continue;
+        if (rng() > Math.max(lc.scrub, lc.canopy * 0.45, lc.rock * 0.8)) continue;
+        const r = range(1.55, 3.1);
+        bushes.push(placement(x, z, new THREE.Vector3(r, r, r), range(0.34, 0.78)));
+      } else {
+        if (lc.canopy < (yard ? 0.55 : 0.34) || sampler.getSlope(x, z) > 0.61) continue;
+        if (rng() > ((lc.canopy - 0.25) / 0.75) ** 1.4) continue;
+        const h = range(16, 28);
+        trees.push(placement(x, z, new THREE.Vector3(h, h, h), range(0.34, 0.78)));
+      }
+      remaining--;
+    }
+  }
+
+  scatter('pine', 1450);
+  scatter('yard', 200);
+  scatter('oak', 1500);
+  scatter('rock', 650);
+
+  batch('Ponderosa trunks', new THREE.CylinderGeometry(0.026, 0.055, 0.42, 7).translate(0, 0.17, 0), trees, ['#69432b']);
+
+  const crownTiers: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 4; i++) {
+    const tier = new THREE.ConeGeometry(0.31 - i * 0.055, 0.43 - i * 0.02, 7);
+    const p = tier.attributes.position;
+    for (let j = 0; j < p.count; j++) {
+      const x = p.getX(j);
+      const z = p.getZ(j);
+      const f = 1 + 0.09 * Math.sin(17 * x + 9 * z + i);
+      p.setXYZ(j, x * f, p.getY(j) + 0.06 * z, z * f);
+    }
+    crownTiers.push(tier.rotateY(i * 0.47).translate(0, 0.38 + i * 0.145, 0));
+  }
+  batch('Ponderosa crowns', mergeGeometries(crownTiers), trees, pine);
+
+  function puff(x: number, y: number, z: number, w: number, h: number, d: number): THREE.BufferGeometry {
+    return new THREE.IcosahedronGeometry(1, 0).scale(w, h, d).translate(x, y, z);
+  }
+  batch('Scrub oak', mergeGeometries([puff(-0.72, 0.39, 0, 1.12, 0.91, 1), puff(0.68, 0.51, 0.2, 1.14, 1.23, 1), puff(0.05, 0.37, -0.73, 0.94, 0.8, 0.87)]), bushes, sage);
+
+  const rock = new THREE.DodecahedronGeometry(1, 1);
+  const pos = rock.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const layer = Math.round(y * 3) / 3;
+    const f = 1 + 0.12 * Math.sin(9 * x + 13 * layer + 7 * z);
+    const bed = THREE.MathUtils.lerp(y, layer, 0.78);
+    pos.setXYZ(i, x * f + bed * 0.28, bed + 0.19 * x + 0.16, z * f);
+  }
+  rock.computeVertexNormals();
+  batch('Hogback sandstone', rock, rocks, sandstone);
+
+  for (let i = 0; i <= paint.length; i++) {
+    const bus = i === paint.length;
+    const spotItems: Placement[] = [];
+    for (let j = 0; j < parkingSpots.length; j++) {
+      const p = parkingSpots[j];
+      const matches = p.isBus ? bus : j % paint.length === i;
+      if (!matches) continue;
+      spotItems.push(placement(p.x, p.z, new THREE.Vector3(1, 1, 1), range(0.56, 0.84), p.angle, sampler.getHeight(p.x, p.z) + 1.18));
+    }
+    if (spotItems.length) {
+      batch(bus ? 'School buses' : 'Parked cars', vehicleGeometry(i, bus), spotItems);
+    }
+  }
+
+  const cloudGeo = mergeGeometries([
+    puff(-93, 0, 0, 66, 32, 53),
+    puff(-40, 18, 0, 82, 51, 69),
+    puff(18, 37, -5, 76, 63, 60),
+    puff(81, 10, 3, 83, 43, 60),
+    puff(28, 0, 39, 85, 34, 51),
+    puff(-9, 0, -47, 96, 31, 46),
+  ]);
+  const clouds: Placement[] = [];
+  for (let i = 0; i < 9; i++) {
+    const angle = (i / 9) * Math.PI * 2 + range(-0.18, 0.18);
+    const radius = range(5200, 9200);
+    const s = range(1.9, 3.1);
+    clouds.push(placement(Math.cos(angle) * radius - 1400, Math.sin(angle) * radius, new THREE.Vector3(s, s * 0.9, s), range(0.22, 0.52), range(-0.4, 0.4), range(1480, 2150)));
+  }
+  const vertices = cloudGeo.attributes.position;
+  const colors = new Float32Array(vertices.count * 3);
+  const shade = new THREE.Color('#dfe5eb');
+  const bright = new THREE.Color('#ffffff');
+  const tint = new THREE.Color();
+  for (let i = 0; i < vertices.count; i++) {
+    tint.lerpColors(shade, bright, THREE.MathUtils.smoothstep(vertices.getY(i), -28, 40)).toArray(colors, i * 3);
+  }
+  cloudGeo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  batch('Clouds', cloudGeo, clouds);
+
+  const cloudMesh = batches[batches.length - 1].mesh;
+  const transform = new THREE.Object3D();
+  let settled = false;
+
+  function updateBuild(progress: number): void {
+    if (settled && progress >= 0.995) return;
+    settled = progress >= 0.995;
+    for (const { mesh, items } of batches) {
+      mesh.count = 0;
+      for (let i = 0; i < items.length; i++) {
+        const p = items[i];
+        const state = computeDropState(progress, p.startAt, 0.135, p.height);
+        transform.position.set(p.x, p.y + state.yOffset, p.z);
+        transform.rotation.y = p.angle;
+        transform.scale.copy(p.size).multiplyScalar(state.visible ? state.scale : 0);
+        transform.updateMatrix();
+        mesh.setMatrixAt(i, transform.matrix);
+        if (state.visible) mesh.count = i + 1;
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+  updateBuild(0);
+
+  return {
+    group,
+    updateBuild,
+    updateLive(_dt, elapsed) {
+      cloudMesh.position.set(390 * Math.sin(elapsed * 0.003), 0, 120 * Math.sin(elapsed * 0.004));
+    },
+    setWireframeOnly(only) {
+      group.visible = !only;
+    },
+  };
+}

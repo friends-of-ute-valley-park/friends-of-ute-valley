@@ -26,12 +26,14 @@
     "astro": "^7.5.0",
     "dotenv": "^17.4.2",
     "maplibre-gl": "^6.22.0",
+    "three": "^0.187.0",
     "typescript": "^7.0.2"
   },
   "devDependencies": {
     "@astrojs/vue": "^7.1.7",
     "@iconify/json": "^2.2.568",
     "@oxlint/plugins": "1.80.0",
+    "@types/three": "^0.187.0",
     "oxfmt": "^0.63.0",
     "oxlint": "^1.97.0",
     "oxlint-tsgolint": "^7.0.2009",

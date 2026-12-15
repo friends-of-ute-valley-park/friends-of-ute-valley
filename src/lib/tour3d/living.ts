@@ -1,0 +1,534 @@
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { computeDropState, createRng } from './projection';
+import { vehicleGeometry } from './props';
+import type { TerrainSampler, WorldLayerHandle } from './types';
+
+export interface LivingTrailInput {
+  id: string;
+  name: string;
+  difficulty: string;
+  points: THREE.Vector3[];
+}
+
+export interface LivingHandle extends WorldLayerHandle {
+  group: THREE.Group;
+}
+
+const jerseys = ['#dc2944', '#12cddd', '#ffcc18', '#ff7221', '#305fee', '#10ba76'];
+const ink = '#222839';
+const cream = '#fff1cc';
+const tan = '#d99965';
+const tau = 2 * Math.PI;
+type XYZ = [number, number, number];
+
+class Part {
+  private readonly pieces: THREE.BufferGeometry[] = [];
+
+  add(geom: THREE.BufferGeometry, color: string, x = 0, y = 0, z = 0): void {
+    const g = geom.index ? geom.toNonIndexed() : geom;
+    const c = new THREE.Color(color);
+    const colors = new Float32Array(3 * g.attributes.position.count);
+    for (let i = 0; i < colors.length; i += 3) c.toArray(colors, i);
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    this.pieces.push(g.translate(x, y, z));
+  }
+
+  oval(color: string, at: XYZ, radii: XYZ, tilt = 0): void {
+    this.add(new THREE.IcosahedronGeometry(1, 0).scale(radii[0], radii[1], radii[2]).rotateX(tilt), color, at[0], at[1], at[2]);
+  }
+
+  rod(color: string, a: XYZ, b: XYZ, r: number, top = r): void {
+    const axis = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+    const tube = new THREE.CylinderGeometry(top, r, axis.length(), 6);
+    tube.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.normalize()));
+    this.add(tube, color, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
+  }
+
+  geometry(): THREE.BufferGeometry {
+    return mergeGeometries(this.pieces);
+  }
+}
+
+interface RouteSampler {
+  length: number;
+  sample: (d: number, out: THREE.Vector3) => THREE.Vector3;
+}
+
+function route(points: THREE.Vector3[]): RouteSampler {
+  const distances = [0];
+  for (let i = 1; i < points.length; i++) distances.push(distances[i - 1] + points[i].distanceTo(points[i - 1]));
+  const length = distances[distances.length - 1];
+  function sample(d: number, out: THREE.Vector3): THREE.Vector3 {
+    if (d <= 0) return out.copy(points[0]);
+    if (d >= length) return out.copy(points[points.length - 1]);
+    let lo = 0;
+    let hi = points.length - 1;
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (distances[mid] <= d) lo = mid;
+      else hi = mid;
+    }
+    return out.lerpVectors(points[lo], points[hi], (d - distances[lo]) / (distances[hi] - distances[lo]));
+  }
+  return { length, sample };
+}
+
+export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInput[], roadPaths: THREE.Vector3[][]): LivingHandle {
+  const group = new THREE.Group();
+  const rng = createRng(8165);
+  const material = new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: true });
+
+  function attach(parent: THREE.Object3D, part: Part | THREE.BufferGeometry, x = 0, y = 0, z = 0): THREE.Mesh {
+    const mesh = new THREE.Mesh(part instanceof Part ? part.geometry() : part, material);
+    mesh.castShadow = true;
+    mesh.position.set(x, y, z);
+    parent.add(mesh);
+    return mesh;
+  }
+
+  const actors: Array<{
+    root: THREE.Group;
+    move: (time: number) => void;
+    start: number;
+    duration: number;
+    height: number;
+    flying: boolean;
+    time: number;
+    landed: boolean;
+  }> = [];
+
+  function actor(name: string, move: (time: number) => void, flying = false): THREE.Group {
+    const root = new THREE.Group();
+    root.name = name;
+    group.add(root);
+    const duration = flying ? 0.18 : 0.105;
+    actors.push({
+      root,
+      move,
+      start: 0.6 + rng() * (0.34 - duration),
+      duration,
+      flying,
+      height: flying ? 375 : 110 + 130 * rng(),
+      time: 0,
+      landed: false,
+    });
+    return root;
+  }
+
+  function biker(root: THREE.Group, i: number): (t: number) => void {
+    const paint = jerseys[i % 6];
+    const helmet = jerseys[(i + 2) % 6];
+    const bike = new Part();
+    for (const z of [-3, 3]) {
+      bike.add(new THREE.TorusGeometry(1.67, 0.32, 5, 12).rotateY(Math.PI / 2), ink, 0, 2, z);
+      for (let j = 0; j < 3; j++) {
+        const a = Math.sin((j * Math.PI) / 3) * 1.6;
+        const b = Math.cos((j * Math.PI) / 3) * 1.6;
+        bike.rod('#bcc8ce', [0, 2 + a, z + b], [0, 2 - a, z - b], 0.07);
+      }
+    }
+    const back: XYZ = [0, 2, -3];
+    const seat: XYZ = [0, 4.15, -1];
+    const crank: XYZ = [0, 1.82, 0];
+    const stem: XYZ = [0, 4.06, 2];
+    const tubes: Array<[XYZ, XYZ]> = [
+      [back, seat],
+      [seat, crank],
+      [crank, back],
+      [seat, stem],
+      [crank, stem],
+    ];
+    for (const [a, b] of tubes) bike.rod(helmet, a, b, 0.21);
+    bike.rod(ink, [0, 2, 3], [0, 4.86, 1.78], 0.18);
+    bike.rod(ink, [-1.38, 4.86, 1.78], [1.38, 4.86, 1.78], 0.17);
+    bike.oval(ink, seat, [0.63, 0.32, 0.96]);
+    attach(root, bike);
+
+    const rider = new Part();
+    rider.oval(ink, [0, 4.6, -0.95], [1.15, 0.76, 1]);
+    rider.oval(paint, [0, 5.96, 0.04], [1.42, 2.19, 1.15], 0.72);
+    rider.oval(tan, [0, 7.36, 1.54], [0.96, 1.07, 0.98]);
+    rider.oval(ink, [0, 7.52, 2.17], [0.89, 0.36, 0.57]);
+    rider.oval(helmet, [0, 8.05, 1.51], [1.29, 0.86, 1.44]);
+    for (const s of [-1, 1]) {
+      rider.rod(paint, [s * 0.87, 6.74, 0.69], [s * 1.35, 5.82, 1], 0.49, 0.35);
+      rider.rod(tan, [s * 1.35, 5.82, 1], [s * 1.1, 4.84, 1.81], 0.31);
+    }
+    const body = attach(root, rider);
+    const legs: THREE.Mesh[] = [];
+    for (const s of [-1, 1]) {
+      const leg = new Part();
+      leg.rod(ink, [0, 0, 0], [0, -1.14, 1.45], 0.54, 0.42);
+      leg.rod(tan, [0, -1.14, 1.45], [0, -2.63, 0.94], 0.35, 0.24);
+      leg.oval(cream, [0, -2.63, 1.11], [0.47, 0.33, 0.77]);
+      legs.push(attach(root, leg, s * 0.65, 4.55, -0.98));
+    }
+    return (t: number) => {
+      body.position.y = 0.11 * Math.sin(t * 10);
+      for (let j = 0; j < legs.length; j++) {
+        const phase = t * 5 + j * Math.PI;
+        legs[j].rotation.x = 0.22 * Math.cos(phase);
+        legs[j].position.y = 4.55 + 0.34 * Math.sin(phase);
+      }
+    };
+  }
+
+  const dogCoats = [
+    { coat: '#e2b25c', chest: '#fff3d6', ear: '#b88538' }, // Golden Retriever
+    { coat: '#6e452c', chest: '#9b6b49', ear: '#4a2c1b' }, // Chocolate Lab
+    { coat: '#2b303a', chest: '#f4efe3', ear: '#1f232b' }, // Husky / Black Lab
+    { coat: '#bc6037', chest: '#f8f0df', ear: '#8c3f20' }, // Red Aussie Shepherd
+  ];
+
+  function leashedDog(root: THREE.Group, i: number, side: number): (t: number) => void {
+    const palette = dogCoats[i % dogCoats.length];
+    const collarHex = jerseys[(i + 3) % jerseys.length];
+    const dogGroup = new THREE.Group();
+    const dogX = side * 2.25;
+    const dogZ = 3.1;
+    dogGroup.position.set(dogX, 0, dogZ);
+    root.add(dogGroup);
+
+    const body = new Part();
+    // Plump stylized body + lighter chest
+    body.oval(palette.coat, [0, 1.85, 0], [0.74, 0.78, 1.55]);
+    body.oval(palette.chest, [0, 1.72, 0.92], [0.62, 0.62, 0.62]);
+    // Bright outdoor collar
+    body.add(new THREE.CylinderGeometry(0.56, 0.6, 0.28, 7).rotateX(0.35), collarHex, 0, 2.22, 1.15);
+    // Eager head + snout + dark nose + floppy ears
+    body.oval(palette.coat, [0, 2.74, 1.55], [0.64, 0.62, 0.74]);
+    body.oval(palette.chest, [0, 2.52, 2.18], [0.36, 0.3, 0.45]);
+    body.oval(ink, [0, 2.6, 2.56], [0.16, 0.14, 0.14]);
+    for (const es of [-1, 1]) {
+      body.oval(palette.ear, [es * 0.56, 2.68, 1.38], [0.22, 0.46, 0.3], 0.18);
+    }
+    const dogBody = attach(dogGroup, body);
+
+    // Cheerful wagging tail
+    const tailPart = new Part();
+    tailPart.rod(palette.coat, [0, 0, 0], [0, 0.95, -0.82], 0.22, 0.13);
+    const tail = attach(dogGroup, tailPart, 0, 2.15, -1.32);
+
+    // Four trotting legs
+    const legPairs: Array<{ mesh: THREE.Mesh; phase: number }> = [];
+    for (const s of [-1, 1]) {
+      for (const end of [-1, 1]) {
+        const leg = new Part();
+        leg.rod(palette.coat, [0, 0, 0], [0, -1.45, 0], 0.22, 0.17);
+        leg.oval(palette.chest, [0, -1.45, 0.14], [0.24, 0.16, 0.32]);
+        const mesh = attach(dogGroup, leg, s * 0.45, 1.52, end * 0.92);
+        legPairs.push({ mesh, phase: s * end > 0 ? 0 : Math.PI });
+      }
+    }
+
+    // Crisp visible leash connecting hiker's hand right to the dog's collar!
+    const leashPart = new Part();
+    const handPos: XYZ = [side * 1.33, 3.22, 0.45];
+    const collarPos: XYZ = [dogX, 2.32, dogZ + 1.15];
+    const sagMid: XYZ = [(handPos[0] + collarPos[0]) * 0.5, (handPos[1] + collarPos[1]) * 0.5 - 0.38, (handPos[2] + collarPos[2]) * 0.5];
+    leashPart.rod(collarHex, handPos, sagMid, 0.09);
+    leashPart.rod(collarHex, sagMid, collarPos, 0.09);
+    attach(root, leashPart);
+
+    return (t: number) => {
+      dogBody.position.y = 0.12 * Math.abs(Math.sin(t * 7.5));
+      tail.rotation.z = 0.52 * Math.sin(t * 14.5 + i);
+      for (const leg of legPairs) {
+        leg.mesh.rotation.x = 0.5 * Math.sin(t * 7.5 + leg.phase);
+      }
+    };
+  }
+
+  function hiker(root: THREE.Group, i: number, withDog: boolean): (t: number) => void {
+    const shirt = jerseys[(i + 1) % 6];
+    const torso = new Part();
+    torso.rod(shirt, [0, 2.98, 0], [0, 5.68, 0.15], 1, 1.34);
+    torso.oval(tan, [0, 6.37, 0.23], [1.02, 1.16, 1.04]);
+    torso.add(new THREE.CylinderGeometry(1.78, 1.8, 0.23, 9), '#e7b55a', 0, 7.05, 0.2);
+    torso.add(new THREE.CylinderGeometry(0.82, 1.05, 0.92, 8), cream, 0, 7.57, 0.2);
+    torso.add(new THREE.BoxGeometry(2.28, 2.83, 1.33), ['#ff7420', '#068580', '#ca2435', '#e29c13'][i % 4], 0, 4.56, -1.19);
+    torso.rod(cream, [-1.22, 5.97, -1.13], [1.22, 5.97, -1.13], 0.37);
+    const body = attach(root, torso);
+    const dogSide = i % 2 === 0 ? 1 : -1;
+    const limbs: Array<{ s: number; leg: THREE.Mesh; arm: THREE.Mesh }> = [];
+    for (const s of [-1, 1]) {
+      const leg = new Part();
+      const arm = new Part();
+      leg.rod(ink, [0, 0, 0], [0, -2.72, 0], 0.52, 0.37);
+      leg.oval('#623e2e', [0, -2.76, 0.23], [0.58, 0.46, 0.87]);
+      arm.rod(shirt, [0, 0, 0], [0, -1.16, -0.13], 0.48, 0.38);
+      arm.rod(tan, [0, -1.16, -0.13], [0, -2.27, 0.23], 0.32);
+      limbs.push({ s, leg: attach(root, leg, s * 0.56, 3.12, 0), arm: attach(root, arm, s * 1.33, 5.35, 0) });
+    }
+    const animateDog = withDog ? leashedDog(root, i, dogSide) : undefined;
+    return (t: number) => {
+      body.position.y = 0.12 * Math.sin(t * 7);
+      for (const { s, leg, arm } of limbs) {
+        leg.rotation.x = s * 0.46 * Math.sin(t * 3.5);
+        // Keep the leash-holding arm steady slightly forward when walking a dog!
+        arm.rotation.x = withDog && s === dogSide ? -0.18 + 0.08 * Math.sin(t * 3.5) : -leg.rotation.x * 0.89;
+      }
+      animateDog?.(t);
+    };
+  }
+
+  const paths: Array<RouteSampler & { name: string }> = [];
+  for (const t of trails) {
+    const r = route(t.points);
+    if (r.length > 0) paths.push({ length: r.length, sample: r.sample, name: t.name });
+  }
+
+  function preferred(pattern: RegExp): Array<RouteSampler & { name: string }> {
+    return [...paths].sort((a, b) => Number(pattern.test(b.name)) - Number(pattern.test(a.name)) || b.length - a.length);
+  }
+  const bikes = preferred(/beauteiful|ute valley regional|triple treat|rocky top|black & blue|almond butter|rattlesnake ridge/i);
+  const hikes = preferred(/high arches|winding woods|ute valley regional|rattlesnake ridge|sunnyside/i);
+  const roads: RouteSampler[] = [];
+  for (const pts of roadPaths) {
+    const r = route(pts);
+    if (r.length > 0) roads.push(r);
+  }
+  roads.sort((a, b) => b.length - a.length);
+
+  function travelers(routes: RouteSampler[], count: number, kind: 'Biker' | 'Hiker' | 'Car'): void {
+    if (!routes.length) return;
+    for (let i = 0; i < count; i++) {
+      const path = routes[i % routes.length];
+      const speed = (kind === 'Car' ? 11 : kind === 'Biker' ? 6 : 2.2) * (0.84 + 0.32 * rng());
+      const offset = rng() * 2 * path.length;
+      const before = new THREE.Vector3();
+      const after = new THREE.Vector3();
+      let animate: ((t: number) => void) | undefined;
+
+      const root = actor(kind, (t) => {
+        const phase = (offset + t * speed) % (2 * path.length);
+        const d = path.length - Math.abs(path.length - phase);
+        path.sample(d, root.position);
+        path.sample(d - 4, before);
+        path.sample(d + 4, after);
+        const heading = Math.atan2(after.x - before.x, after.z - before.z);
+        const radius = Math.min(speed * 0.55, path.length * 0.2);
+        const turn =
+          THREE.MathUtils.smoothstep(phase, path.length - radius, path.length + radius) +
+          THREE.MathUtils.smoothstep(phase, 2 * path.length - radius, 2 * path.length + radius) +
+          THREE.MathUtils.smoothstep(phase, -radius, radius) -
+          1;
+        const dirSign = Math.cos(turn * Math.PI);
+        if (kind === 'Car') {
+          const segDx = after.x - before.x;
+          const segDz = after.z - before.z;
+          const segLen = Math.max(1e-4, Math.hypot(segDx, segDz));
+          const rightX = (-segDz / segLen) * dirSign;
+          const rightZ = (segDx / segLen) * dirSign;
+          const laneOffset = 3.1;
+          root.position.x += rightX * laneOffset;
+          root.position.z += rightZ * laneOffset;
+          before.x += rightX * laneOffset;
+          before.z += rightZ * laneOffset;
+          after.x += rightX * laneOffset;
+          after.z += rightZ * laneOffset;
+        }
+        const { x, z } = root.position;
+        const surfaceY = sampler.getHeight(x, z) + (kind === 'Car' ? 0.88 : 1.18);
+        root.position.y = kind === 'Car' ? surfaceY : Math.max(root.position.y, surfaceY);
+        before.y = kind === 'Car' ? sampler.getHeight(before.x, before.z) + 0.88 : Math.max(before.y, sampler.getHeight(before.x, before.z) + 1.18);
+        after.y = kind === 'Car' ? sampler.getHeight(after.x, after.z) + 0.88 : Math.max(after.y, sampler.getHeight(after.x, after.z) + 1.18);
+        const pitch = Math.atan2(after.y - before.y, Math.hypot(after.x - before.x, after.z - before.z));
+        const bend = (x - before.x) * (after.z - z) - (z - before.z) * (after.x - x);
+        root.rotation.set(kind === 'Hiker' ? 0 : -pitch * dirSign, heading + turn * Math.PI, kind === 'Biker' ? THREE.MathUtils.clamp(bend * 0.035, -0.32, 0.32) : 0, 'YXZ');
+        animate?.(t + i);
+      });
+      animate = kind === 'Biker' ? biker(root, i) : kind === 'Hiker' ? hiker(root, i, i % 5 < 2) : undefined;
+      if (kind === 'Car') attach(root, vehicleGeometry(i));
+    }
+  }
+
+  travelers(bikes, 26, 'Biker');
+  travelers(hikes, 24, 'Hiker');
+  travelers(roads, 20, 'Car');
+
+  function deer(root: THREE.Group, buck: boolean): THREE.Mesh {
+    const coat = rng() < 0.5 ? '#8c4320' : '#a6562b';
+    const ivory = '#fffaf0';
+    const body = new Part();
+    const neck = new Part();
+    body.oval(coat, [0, 3.6, 0], [1.45, 1.78, 3.56]);
+    body.oval(ivory, [0, 2.89, 0.2], [1.31, 1.14, 2.74]);
+    body.oval(ivory, [0, 3.6, 2.23], [1.07, 1.38, 1.02]);
+    body.oval(ivory, [0, 3.72, -2.55], [1.19, 1.4, 1.04]);
+    body.oval('#362221', [0, 3.58, -3.48], [0.29, 0.89, 0.29], 0.35);
+    for (const s of [-1, 1]) {
+      for (const end of [-1, 1]) {
+        body.rod('#49291f', [s * 0.71, 0.21, end * 1.99], [s * 0.75, 3.64, end * 1.83], 0.24, 0.45);
+        body.rod(ink, [s * 0.71, 0, end * 1.99], [s * 0.71, 0.48, end * 1.99], 0.29);
+      }
+      neck.oval(coat, [s * 0.69, 3.63, 1.43], [0.42, 1.07, 0.42], -0.38);
+      neck.oval(ink, [s * 0.65, 2.92, 2.11], [0.15, 0.17, 0.18]);
+      if (buck) {
+        neck.rod('#ffdda2', [s * 0.47, 3.14, 1.6], [s * 1.24, 4.96, 1.13], 0.22, 0.1);
+        neck.rod('#ffdda2', [s * 0.94, 4.22, 1.32], [s * 1.81, 5.05, 1.79], 0.17, 0.08);
+        neck.rod('#ffdda2', [s * 0.71, 3.75, 1.45], [s * 0.7, 4.46, 2.24], 0.17, 0.08);
+      }
+    }
+    neck.rod(coat, [0, 0, 0], [0, 2.76, 1.55], 1.08, 0.68);
+    neck.oval(coat, [0, 2.78, 1.94], [0.91, 0.98, 1.37], 0.25);
+    neck.oval('#41281f', [0, 2.45, 3.04], [0.49, 0.44, 0.46]);
+    attach(root, body);
+    return attach(root, neck, 0, 3.67, 1.87);
+  }
+
+  const shadowDisc = new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2).scale(2.3, 1, 4.3);
+  const shadowMaterial = new THREE.MeshBasicMaterial({
+    color: '#392114',
+    transparent: true,
+    opacity: 0.32,
+    depthWrite: false,
+  });
+  const herds: Array<Array<[number, number]>> = [
+    [
+      [-472, -468],
+      [-442, -492],
+      [-438, -452],
+      [-505, -456],
+      [-478, -432],
+    ],
+    [
+      [-1025, -985],
+      [-992, -1012],
+      [-1058, -962],
+      [-1008, -948],
+    ],
+    [
+      [-755, 225],
+      [-722, 198],
+      [-782, 196],
+      [-736, 255],
+    ],
+    [
+      [-68, 338],
+      [-32, 362],
+      [-104, 354],
+      [-38, 304],
+      [-6, 332],
+    ],
+    [
+      [648, 228],
+      [662, 264],
+      [616, 206],
+      [688, 246],
+      [642, 188],
+    ],
+    [
+      [1415, 595],
+      [1450, 622],
+      [1388, 624],
+      [1432, 566],
+    ],
+  ];
+
+  for (const herd of herds) {
+    for (let i = 0; i < herd.length; i++) {
+      const [cx, cz] = herd[i];
+      const radius = 5 + rng();
+      const phase = rng() * tau;
+      let neckMesh: THREE.Mesh | null = null;
+      let shadowMesh: THREE.Mesh | null = null;
+      const root = actor('Mule deer', (t) => {
+        const a = phase + t * 0.075;
+        const x = cx + radius * Math.sin(a);
+        const z = cz + radius * 0.7 * Math.cos(a);
+        root.position.set(x, sampler.getHeight(x, z), z);
+        root.rotation.y = Math.atan2(Math.cos(a), -0.7 * Math.sin(a));
+        if (neckMesh) {
+          neckMesh.rotation.x = 0.08 + 1.54 * THREE.MathUtils.smoothstep(Math.sin(t * 0.49 + phase), 0.14, 0.84);
+        }
+        if (shadowMesh) {
+          const dx = Math.sin(root.rotation.y);
+          const dz = Math.cos(root.rotation.y);
+          const slope = (u: number, v: number, span: number): number => Math.atan((sampler.getHeight(x + u, z + v) - sampler.getHeight(x - u, z - v)) / span);
+          shadowMesh.rotation.x = -slope(4 * dx, 4 * dz, 8);
+          shadowMesh.rotation.z = slope(2 * dz, -2 * dx, 4);
+        }
+      });
+      const model = new THREE.Group();
+      model.scale.setScalar(1.35);
+      root.add(model);
+      neckMesh = deer(model, i < 2);
+      shadowMesh = new THREE.Mesh(shadowDisc, shadowMaterial);
+      shadowMesh.position.y = 0.25;
+      root.add(shadowMesh);
+    }
+  }
+
+  const hawk = new Part();
+  hawk.oval('#45291d', [0, 0, 0], [1.16, 1.15, 3.82]);
+  hawk.oval('#b54927', [0, 0, -3.39], [2.08, 0.44, 2.13]);
+  hawk.oval('#edb13e', [0, -0.18, 3.24], [0.51, 0.44, 0.96]);
+  const birdBody = hawk.geometry();
+  const wings: THREE.BufferGeometry[] = [];
+  for (const s of [-1, 1]) {
+    const wing = new Part();
+    wing.oval('#623d29', [s * 3.24, 0, 0.36], [4.06, 0.61, 2.36]);
+    wing.oval('#35241f', [s * 6.94, 0, -0.29], [3.56, 0.4, 1.84]);
+    wings.push(wing.geometry());
+  }
+  for (let i = 0; i < 7; i++) {
+    const phase = rng() * tau;
+    const radius = 112 + rng() * 169;
+    const altitude = 140 + rng() * 140;
+    const cx = -1010 + 315 * i;
+    const cz = 0.61 * cx - 100;
+    let leftWing: THREE.Mesh | null = null;
+    let rightWing: THREE.Mesh | null = null;
+    const root = actor(
+      'Red-tailed hawk',
+      (t) => {
+        const a = phase + (t * 17) / radius;
+        const x = cx + radius * Math.sin(a);
+        const z = cz + radius * Math.cos(a);
+        root.position.set(x, sampler.getHeight(x, z) + altitude, z);
+        root.rotation.set(0, a + Math.PI / 2, 0.22, 'YXZ');
+        const lift = 0.13 + 0.37 * Math.sin(4 * t + phase) * Math.max(0, Math.cos(t * 0.62 + phase));
+        if (leftWing) leftWing.rotation.z = -lift;
+        if (rightWing) rightWing.rotation.z = lift;
+      },
+      true,
+    );
+    attach(root, birdBody);
+    leftWing = attach(root, wings[0]);
+    rightWing = attach(root, wings[1]);
+  }
+
+  function updateBuild(progress: number): void {
+    for (const a of actors) {
+      if (a.landed && progress >= a.start + a.duration) continue;
+      const state = computeDropState(progress, a.start, a.duration, a.height);
+      a.root.visible = state.visible;
+      a.landed = state.landed;
+      a.time = 0;
+      if (!state.visible) continue;
+      const descent = 1 - THREE.MathUtils.smoothstep(progress, a.start, a.start + a.duration);
+      a.move(a.flying ? -8 * descent : 0);
+      a.root.scale.setScalar(state.scale);
+      a.root.position.y += a.flying ? a.height * descent : state.yOffset;
+    }
+  }
+  updateBuild(0);
+
+  return {
+    group,
+    updateBuild,
+    updateLive(dt) {
+      if (!group.visible) return;
+      for (const a of actors) {
+        if (!a.landed) continue;
+        a.time += dt;
+        a.move(a.time);
+      }
+    },
+    setWireframeOnly(only) {
+      group.visible = !only;
+    },
+  };
+}
