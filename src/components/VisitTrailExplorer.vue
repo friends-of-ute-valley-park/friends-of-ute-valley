@@ -34,10 +34,16 @@ const activeTrailheadId = computed(() => popupTrailheadId.value ?? interactionTr
           :condition-note="conditionNote"
           @active-change="interactionTrailheadId = $event"
           @popup-change="popupTrailheadId = $event" />
-        <a class="static-map-link" href="/images/maps/ute-valley-park-map-full.jpg" target="_blank" rel="noopener noreferrer">
-          <span>Official park map</span>
-          <span>Open full image →</span>
-        </a>
+        <div class="map-resource-links">
+          <a class="map-resource-link" href="/3d-tour/">
+            <span>3D park tour</span>
+            <span>Explore in 3D →</span>
+          </a>
+          <a class="map-resource-link" href="/images/maps/ute-valley-park-map-full.jpg" target="_blank" rel="noopener noreferrer">
+            <span>Official park map</span>
+            <span>Open full image →</span>
+          </a>
+        </div>
         <dl class="visit-fact-grid">
           <div>
             <dt>Park hours</dt>
@@ -87,35 +93,43 @@ const activeTrailheadId = computed(() => popupTrailheadId.value ?? interactionTr
   gap: 1rem;
 }
 
-.static-map-link {
+.map-resource-links {
+  display: grid;
+  gap: 1px;
+  border: 1px solid var(--color-border);
+  background: var(--color-border);
+}
+
+.map-resource-link {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem 1rem;
-  border: 1px solid var(--color-border);
   background: var(--color-surface);
   color: inherit;
   padding: 0.875rem 1.125rem;
   font-family: var(--font-body);
   font-size: var(--text-body-small);
   text-decoration: none;
-  transition:
-    border-color var(--duration-fast) var(--ease-out),
-    background-color var(--duration-fast) var(--ease-out);
+  transition: background-color var(--duration-fast) var(--ease-out);
 }
 
-.static-map-link:hover {
-  border-color: var(--color-brand-strong);
+.map-resource-link:hover {
   background: var(--color-surface-muted);
 }
 
-.static-map-link span:first-child {
+.map-resource-link:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
+.map-resource-link span:first-child {
   color: var(--color-text-strong);
   font-weight: 700;
 }
 
-.static-map-link span:last-child {
+.map-resource-link span:last-child {
   color: var(--color-brand-strong);
   font-weight: 700;
 }
