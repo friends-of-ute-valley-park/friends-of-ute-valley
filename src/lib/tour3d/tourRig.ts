@@ -44,6 +44,12 @@ export interface TourRig {
   resetNorth(): void;
   getAzimuthDeg(): number;
   setFreeView(tx: number, tz: number, dx: number, dy: number, dz: number): void;
+  /** Switch to Free Roam and fly to a close view of a ground point, keeping the current compass heading. */
+  flyToPoint(x: number, z: number): void;
+  /** While following, keep the view centered on this ground point as it moves. */
+  setFollowTarget(x: number, z: number): void;
+  clearFollowTarget(): void;
+  isFollowing(): boolean;
   getSnapshot(): CameraSnapshot;
   update(dt: number, allowAutoAdvance: boolean): void;
   dispose(): void;
@@ -370,9 +376,16 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
   let introBlend = 1.0;
   let freeFlyGoal: { cam: THREE.Vector3; target: THREE.Vector3 } | null = null;
   let freeOrbitGoal: { azimuth: number; polar: number; radius: number } | null = null;
+  let followTarget: THREE.Vector3 | null = null;
+
+  /** The user moved the map themselves, which ends following. */
+  function userPanned(): void {
+    followTarget = null;
+  }
 
   // Desktop mouse drag state (Tour Mode)
   let mouseDragging = false;
+  let freePanPress: { x: number; y: number } | null = null;
   let lastMouseX = 0;
   let lastMouseY = 0;
 
@@ -405,6 +418,7 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
   }
 
   function applyTouchDeltaPan(prevX: number, prevY: number, currX: number, currY: number, dtSec: number): void {
+    userPanned();
     const planeY = orbit.target.y;
     let dxWorld = 0;
     let dzWorld = 0;
@@ -588,7 +602,8 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
         camera.position.copy(orbit.target).add(orbitOffset);
 
         // Keep slight midpoint translation natural if user drags both fingers sideways while zooming
-        if (!twistUnlocked && Math.abs(dMidX) > 1.5) {
+        // Skipped while following: pinch/tilt drift is incidental and must not end follow.
+        if (!twistUnlocked && !followTarget && Math.abs(dMidX) > 1.5) {
           applyTouchDeltaPan(prevMidX, prevMidY, pair.midX, prevMidY, 0);
         }
 
@@ -633,6 +648,8 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
   const onPointerDown = (e: PointerEvent): void => {
     if (e.pointerType === 'touch') return;
     if (mode === 'free') {
+      // Left-drag pans (with a modifier it rotates); a plain click should not end following.
+      freePanPress = e.button === 0 && !(e.shiftKey || e.ctrlKey || e.metaKey) ? { x: e.clientX, y: e.clientY } : null;
       freeFlyGoal = null;
       freeOrbitGoal = null;
       panVelX = 0;
@@ -648,6 +665,13 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
   };
 
   const onPointerMove = (e: PointerEvent): void => {
+    if (e.pointerType !== 'touch' && mode === 'free' && freePanPress && (e.buttons & 1) !== 0) {
+      if (Math.hypot(e.clientX - freePanPress.x, e.clientY - freePanPress.y) > 4) {
+        freePanPress = null;
+        userPanned();
+      }
+      return;
+    }
     if (e.pointerType === 'touch' || mode === 'free' || !mouseDragging) return;
     const dx = e.clientX - lastMouseX;
     const dy = e.clientY - lastMouseY;
@@ -664,6 +688,7 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
   };
 
   const onPointerUp = (e: PointerEvent): void => {
+    freePanPress = null;
     if (e.pointerType === 'touch' || !mouseDragging) return;
     mouseDragging = false;
     if (domElement.hasPointerCapture(e.pointerId)) {
@@ -679,6 +704,7 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
       panVelX = 0;
       panVelZ = 0;
       if (!e.ctrlKey && Math.abs(e.deltaX) > 1.5) {
+        userPanned();
         e.preventDefault();
         e.stopImmediatePropagation();
         const dist = camera.position.distanceTo(orbit.target);
@@ -810,6 +836,7 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
     if (mode === next) return mode;
     mode = next;
     freeFlyGoal = null;
+    followTarget = null;
     mouseDragging = false;
     panVelX = 0;
     panVelZ = 0;
@@ -939,6 +966,7 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
         if (!computeStopFrame(stopId, freeZoom, 0, goalCam, goalLook)) {
           computeRailFrame(found.t, freeZoom, 0, goalCam, goalLook);
         }
+        followTarget = null;
         freeFlyGoal = { cam: goalCam, target: goalLook };
         return;
       }
@@ -962,6 +990,45 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
       camera.position.set(tx + dx, ty + dy, tz + dz);
       orbit.update();
     },
+    flyToPoint(x: number, z: number) {
+      introHoldRemaining = 0;
+      introBlend = 0;
+      setMode('free');
+      freeOrbitGoal = null;
+      panVelX = 0;
+      panVelZ = 0;
+      const target = new THREE.Vector3(x, sampler.getHeight(x, z) + 6, z);
+      orbitOffset.subVectors(camera.position, orbit.target);
+      spherical.setFromVector3(orbitOffset);
+      spherical.radius = isPortraitPhone() ? 400 : 360;
+      spherical.phi = 0.95;
+      spherical.makeSafe();
+      const cam = new THREE.Vector3().setFromSpherical(spherical).add(target);
+      cam.y = Math.max(cam.y, sampler.getHeight(cam.x, cam.z) + 40);
+      freeFlyGoal = { cam, target };
+      followTarget = target.clone();
+    },
+    setFollowTarget(x: number, z: number) {
+      if (mode !== 'free' || !followTarget) return;
+      const y = sampler.getHeight(x, z) + 6;
+      if (freeFlyGoal) {
+        // Still flying in: shift the destination instead of fighting the flight.
+        const dx = x - freeFlyGoal.target.x;
+        const dy = y - freeFlyGoal.target.y;
+        const dz = z - freeFlyGoal.target.z;
+        freeFlyGoal.target.set(x, y, z);
+        freeFlyGoal.cam.x += dx;
+        freeFlyGoal.cam.y += dy;
+        freeFlyGoal.cam.z += dz;
+      }
+      followTarget.set(x, y, z);
+    },
+    clearFollowTarget() {
+      // Also cancel the fly-in to the user; a trailhead flight never has a follow target.
+      if (followTarget) freeFlyGoal = null;
+      followTarget = null;
+    },
+    isFollowing: () => followTarget !== null,
     getSnapshot,
     update(dt: number, allowAutoAdvance: boolean) {
       const clampedDt = Math.min(0.05, dt);
@@ -974,6 +1041,7 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
         if (heldKeys.has('w') || heldKeys.has('arrowup')) moveF += 1;
         if (heldKeys.has('s') || heldKeys.has('arrowdown')) moveF -= 1;
         if (moveR !== 0 || moveF !== 0) {
+          userPanned();
           freeFlyGoal = null;
           freeOrbitGoal = null;
           panVelX = 0;
@@ -991,6 +1059,20 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
           const decay = Math.exp(-6.5 * clampedDt);
           panVelX *= decay;
           panVelZ *= decay;
+        }
+
+        if (followTarget && !freeFlyGoal) {
+          // Slide the whole view with the followed point, leaving the user's zoom, tilt, and heading alone.
+          const damp = 1 - Math.exp(-3.2 * clampedDt);
+          const dx = (followTarget.x - orbit.target.x) * damp;
+          const dy = (followTarget.y - orbit.target.y) * damp;
+          const dz = (followTarget.z - orbit.target.z) * damp;
+          orbit.target.x += dx;
+          orbit.target.y += dy;
+          orbit.target.z += dz;
+          camera.position.x += dx;
+          camera.position.y += dy;
+          camera.position.z += dz;
         }
 
         if (freeFlyGoal) {

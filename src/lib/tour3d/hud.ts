@@ -11,12 +11,18 @@ export interface HudCallbacks {
   onZoomOut: () => void;
   onResetNorth: () => void;
   onCloseMarker: () => void;
+  onLocate: () => void;
 }
+
+/** idle: off · locating: waiting for a fix · following: on and centered · tracking: on, user has panned away. */
+export type LocateButtonState = 'idle' | 'locating' | 'following' | 'tracking';
 
 export interface HudController {
   setLoadingState(phaseLabel: string, buildProgress: number): void;
   setTourState(progress: number, playing: boolean, mode: CameraMode, azimuthDeg: number, zoomLimits: ZoomLimits): void;
   showMarkerInfo(info: MarkerInfo | null): void;
+  setLocateState(state: LocateButtonState): void;
+  showLocateNotice(message: string | null, sticky?: boolean): void;
 }
 
 function getRequiredElement(id: string): HTMLElement {
@@ -68,6 +74,14 @@ export function createHud(stops: TourLandmarkStop[], callbacks: HudCallbacks): H
   const markerAmenities = getRequiredElement('marker-amenities');
   const markerDirections = getRequiredAnchor('marker-directions');
   const markerClose = getRequiredButton('marker-close');
+
+  const locateBtn = getRequiredButton('btn-locate');
+  const locateLabel = getRequiredElement('locate-label');
+  const locateToast = getRequiredElement('locate-toast');
+  const locateToastText = getRequiredElement('locate-toast-text');
+  const locateToastClose = getRequiredButton('locate-toast-close');
+  const locateAnnouncer = getRequiredElement('locate-announcer');
+  let locateToastTimer = 0;
 
   let isScrubbing = false;
   let lastClosestStopId = '';
@@ -136,6 +150,12 @@ export function createHud(stops: TourLandmarkStop[], callbacks: HudCallbacks): H
   zoomOutBtn.addEventListener('click', () => callbacks.onZoomOut());
   compassBtn.addEventListener('click', () => callbacks.onResetNorth());
 
+  locateBtn.addEventListener('click', () => callbacks.onLocate());
+  locateToastClose.addEventListener('click', () => {
+    window.clearTimeout(locateToastTimer);
+    locateToast.hidden = true;
+  });
+
   markerClose.addEventListener('click', () => {
     markerCard.hidden = true;
     callbacks.onCloseMarker();
@@ -192,6 +212,33 @@ export function createHud(stops: TourLandmarkStop[], callbacks: HudCallbacks): H
           const activeBtn = stopButtons.get(closestId);
           activeBtn?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
         }
+      }
+    },
+    setLocateState(state: LocateButtonState) {
+      locateBtn.dataset.state = state;
+      // One string for the visible text, accessible name, and tooltip, naming what a tap does now.
+      const label = state === 'locating' ? 'Finding you…' : state === 'following' ? 'Stop finding me' : state === 'tracking' ? 'Center on me' : 'Find me';
+      locateBtn.setAttribute('aria-label', label);
+      locateBtn.title = label;
+      locateLabel.textContent = label;
+    },
+    showLocateNotice(message: string | null, sticky = false) {
+      window.clearTimeout(locateToastTimer);
+      // The always-present announcer is cleared first so a repeated message is read again.
+      locateAnnouncer.textContent = '';
+      if (!message) {
+        locateToast.hidden = true;
+        return;
+      }
+      locateToastText.textContent = message;
+      locateToast.hidden = false;
+      requestAnimationFrame(() => {
+        locateAnnouncer.textContent = message;
+      });
+      if (!sticky) {
+        locateToastTimer = window.setTimeout(() => {
+          locateToast.hidden = true;
+        }, 6500);
       }
     },
     showMarkerInfo(info: MarkerInfo | null) {
