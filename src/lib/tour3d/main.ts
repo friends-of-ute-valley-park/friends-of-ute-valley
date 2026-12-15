@@ -220,8 +220,8 @@ export async function bootTour3D(): Promise<void> {
     const h = Math.max(1, window.innerHeight);
     const aspect = w / h;
     camera.aspect = aspect;
-    // Widen vertical FOV on narrow portrait phones so trailheads & parking lots fit horizontally with room to spare
-    camera.fov = aspect < 1 ? THREE.MathUtils.clamp(42 + (1 - aspect) * 32, 42, 60) : 42;
+    // Gently widen vertical FOV on portrait phones while keeping badges, trails, and landmarks crisp and readable
+    camera.fov = aspect < 1 ? THREE.MathUtils.clamp(42 + (1 - aspect) * 18, 42, 52) : 42;
 
     // Shift frustum optical center cleanly into the unobstructed safe zone between .hud-top and .hud-bottom on both mobile and desktop!
     const topInset = hudTopEl ? hudTopEl.getBoundingClientRect().bottom : 64;

@@ -258,7 +258,6 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
     focus: [number, number];
     outDir: [number, number];
   }> = [
-    { id: 'eagleview', label: 'Eagleview', focus: [-345, -695], outDir: [0.18, -0.98] },
     { id: 'vindicator', label: 'Vindicator', focus: [-815, -922], outDir: [-0.62, -0.78] },
     { id: 'pinon', label: 'Piñon Valley', focus: [-923, 590], outDir: [-0.82, 0.57] },
     { id: 'popes', label: 'Popes Valley', focus: [-170, 636], outDir: [-0.08, 0.99] },
@@ -353,12 +352,15 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
     }
   }
 
+  const isPortraitPhone = (): boolean => camera.aspect < 0.85;
+  const defaultTourZoom = isPortraitPhone() ? 0.74 : 1.0;
+
   let mode: CameraMode = 'tour';
   let playing = true;
   let targetProgress = 0;
   let currentProgress = 0;
-  let targetZoom = 1.0;
-  let currentZoom = 1.0;
+  let targetZoom = defaultTourZoom;
+  let currentZoom = defaultTourZoom;
   let targetPitch = 0.0;
   let currentPitch = 0.0;
   let userScrubCooldown = 0;
@@ -749,10 +751,10 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
     const { focus, outDir } = meta;
     const [ox, oz] = outDir;
     const portrait = camera.aspect < 0.85;
-    const dist = (portrait ? 820 : 580) * zoom;
-    const height = ((portrait ? 450 : 320) + pitch * 360) * zoom;
+    const dist = (portrait ? 620 : 580) * zoom;
+    const height = ((portrait ? 350 : 320) + pitch * 360) * zoom;
     // On portrait mobile, aim slightly inward behind the trailhead + frustum viewOffset lifts the medallion & lot cleanly above .hud-bottom!
-    const safeOffset = portrait ? -45 : 10;
+    const safeOffset = portrait ? -25 : 10;
     outLook.set(focus.x + ox * safeOffset, focus.y + 18, focus.z + oz * safeOffset);
     const cxPos = focus.x + ox * dist;
     const czPos = focus.z + oz * dist;
@@ -766,8 +768,8 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
     camCurve.getPoint(u, railPos);
     lookCurve.getPoint(u, outLook);
 
-    // Generous portrait pullback so BOTH park interior AND every boundary trailhead medallion + lot stay fully inside the safe frame during the default tour!
-    const portraitBoost = camera.aspect < 0.85 ? 1 + (0.85 - camera.aspect) * 0.92 : 1.0;
+    // Keep mobile tour closer so trail badges, trailheads, and park details stay crisp and readable by default
+    const portraitBoost = camera.aspect < 0.85 ? 1.04 : 1.0;
     offsetVec.subVectors(railPos, outLook);
     const rawHoriz = Math.hypot(offsetVec.x, offsetVec.z);
     const baseHoriz = Math.max(780, rawHoriz);
@@ -933,14 +935,15 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
       if (mode === 'free') {
         const goalCam = new THREE.Vector3();
         const goalLook = new THREE.Vector3();
-        if (!computeStopFrame(stopId, 0.92, 0, goalCam, goalLook)) {
-          computeRailFrame(found.t, 0.85, 0, goalCam, goalLook);
+        const freeZoom = isPortraitPhone() ? 0.74 : 0.92;
+        if (!computeStopFrame(stopId, freeZoom, 0, goalCam, goalLook)) {
+          computeRailFrame(found.t, freeZoom, 0, goalCam, goalLook);
         }
         freeFlyGoal = { cam: goalCam, target: goalLook };
         return;
       }
       targetProgress = found.t;
-      targetZoom = 1.0;
+      targetZoom = isPortraitPhone() ? 0.74 : 1.0;
       targetPitch = 0.0;
       activeStopFocusId = stopId;
       userScrubCooldown = 4.5;
