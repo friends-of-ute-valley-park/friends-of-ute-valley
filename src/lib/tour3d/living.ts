@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computeDropState, createRng } from './projection';
-import { vehicleGeometry } from './props';
+import { vehicleGeometry, type PropObstacle } from './props';
 import type { TerrainSampler, WorldLayerHandle } from './types';
 
 export interface LivingTrailInput {
@@ -74,7 +74,7 @@ function route(points: THREE.Vector3[]): RouteSampler {
   return { length, sample };
 }
 
-export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInput[], roadPaths: THREE.Vector3[][]): LivingHandle {
+export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInput[], roadPaths: THREE.Vector3[][], propObstacles: PropObstacle[] = []): LivingHandle {
   const group = new THREE.Group();
   const rng = createRng(8165);
   const material = new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: true });
@@ -427,10 +427,66 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
     ],
   ];
 
+  // Pre-build a fast spatial checker so every deer's ENTIRE roaming ellipse stays strictly inside the park and clear of trails & pine crowns!
+  function pointNearAnyTrail(px: number, pz: number, clearance: number): boolean {
+    const cSq = clearance * clearance;
+    for (const tr of trails) {
+      const pts = tr.points;
+      for (let i = 1; i < pts.length; i++) {
+        const ax = pts[i - 1].x;
+        const az = pts[i - 1].z;
+        const dx = pts[i].x - ax;
+        const dz = pts[i].z - az;
+        const lenSq = dx * dx + dz * dz;
+        const t = lenSq > 1e-4 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq)) : 0;
+        const qx = ax + dx * t;
+        const qz = az + dz * t;
+        if ((px - qx) ** 2 + (pz - qz) ** 2 < cSq) return true;
+      }
+    }
+    return false;
+  }
+
+  function pointNearAnyProp(px: number, pz: number): boolean {
+    for (const ob of propObstacles) {
+      // Account for extended grazing neck (~4.5m deer half-reach) against pines, rocks, AND scrub oak!
+      const margin = ob.kind === 'pine' ? 7.5 : 5.2;
+      const minD = ob.r + margin;
+      if ((px - ob.x) ** 2 + (pz - ob.z) ** 2 < minD * minD) return true;
+    }
+    return false;
+  }
+
+  function isDeerOrbitClear(cx: number, cz: number, r: number): boolean {
+    for (let k = -1; k < 12; k++) {
+      const a = k < 0 ? 0 : (k / 12) * tau;
+      const px = k < 0 ? cx : cx + (r + 1.8) * Math.sin(a);
+      const pz = k < 0 ? cz : cz + (r * 0.7 + 1.8) * Math.cos(a);
+      if (!sampler.isInsidePark(px, pz)) return false;
+      if (pointNearAnyTrail(px, pz, 10.5)) return false;
+      if (pointNearAnyProp(px, pz)) return false;
+    }
+    return true;
+  }
+
+  function findClearDeerCenter(startX: number, startZ: number, r: number): [number, number] {
+    if (isDeerOrbitClear(startX, startZ, r)) return [startX, startZ];
+    for (let ring = 6; ring <= 64; ring += 6) {
+      for (let s = 0; s < 16; s++) {
+        const ang = (s / 16) * tau;
+        const candX = startX + Math.cos(ang) * ring;
+        const candZ = startZ + Math.sin(ang) * ring;
+        if (isDeerOrbitClear(candX, candZ, r)) return [candX, candZ];
+      }
+    }
+    return [startX, startZ];
+  }
+
   for (const herd of herds) {
     for (let i = 0; i < herd.length; i++) {
-      const [cx, cz] = herd[i];
+      const [rawCx, rawCz] = herd[i];
       const radius = 5 + rng();
+      const [cx, cz] = findClearDeerCenter(rawCx, rawCz, radius);
       const phase = rng() * tau;
       let neckMesh: THREE.Mesh | null = null;
       let shadowMesh: THREE.Mesh | null = null;

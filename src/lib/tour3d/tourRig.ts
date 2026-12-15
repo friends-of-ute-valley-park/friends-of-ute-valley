@@ -22,6 +22,11 @@ export interface CameraSnapshot {
   progress: number;
 }
 
+export interface ZoomLimits {
+  canZoomIn: boolean;
+  canZoomOut: boolean;
+}
+
 export interface TourRig {
   readonly stops: TourLandmarkStop[];
   getMode(): CameraMode;
@@ -35,6 +40,7 @@ export interface TourRig {
   jumpToStop(stopId: string): void;
   adjustZoom(delta: number): void;
   getZoom(): number;
+  getZoomLimits(): ZoomLimits;
   resetNorth(): void;
   getAzimuthDeg(): number;
   setFreeView(tx: number, tz: number, dx: number, dy: number, dz: number): void;
@@ -42,6 +48,9 @@ export interface TourRig {
   update(dt: number, allowAutoAdvance: boolean): void;
   dispose(): void;
 }
+
+const TOUR_MIN_ZOOM = 0.18;
+const TOUR_MAX_ZOOM = 1.55;
 
 function resampleClosedPolygon(poly: WorldPoint2D[], count: number): WorldPoint2D[] {
   if (poly.length < 3) return poly;
@@ -182,6 +191,29 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
   camPts = smoothClosedVec3(camPts, 6);
   lookPts = smoothClosedVec3(lookPts, 10);
 
+  // Restore full SE peninsula reach around Tech Center Trailhead (1808, 906) after Laplacian smoothing
+  // using a wide, hitch-free Gaussian arc so the continuous tour smoothly sweeps around the trailhead & cars!
+  let seApexIdx = 0;
+  let seMinDist = Infinity;
+  for (let i = 0; i < camPts.length; i++) {
+    const d = Math.hypot(camPts[i].x - 1808, camPts[i].z - 906);
+    if (d < seMinDist) {
+      seMinDist = d;
+      seApexIdx = i;
+    }
+  }
+  const seCamGoal = new THREE.Vector3(2310, sampler.getHeight(2310, 1480) + 520, 1480);
+  const seLookGoal = new THREE.Vector3(1750, sampler.getHeight(1750, 885) + 34, 885);
+  const nPts = camPts.length;
+  for (let i = 0; i < nPts; i++) {
+    const rawDiff = Math.abs(i - seApexIdx);
+    const circDist = Math.min(rawDiff, nPts - rawDiff);
+    if (circDist > 8) continue;
+    const w = Math.exp(-((circDist / 3.4) ** 2));
+    camPts[i].lerp(seCamGoal, w * 0.92);
+    lookPts[i].lerp(seLookGoal, w * 0.95);
+  }
+
   const heroPos = new THREE.Vector2(920, -680);
   let bestIdx = 0;
   let bestDist = Infinity;
@@ -230,7 +262,7 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
     { id: 'vindicator', label: 'Vindicator', focus: [-815, -922], outDir: [-0.62, -0.78] },
     { id: 'pinon', label: 'Piñon Valley', focus: [-923, 590], outDir: [-0.82, 0.57] },
     { id: 'popes', label: 'Popes Valley', focus: [-170, 636], outDir: [-0.08, 0.99] },
-    { id: 'techcenter', label: 'Tech Center', focus: [1862, 945], outDir: [0.68, 0.73] },
+    { id: 'techcenter', label: 'Tech Center', focus: [1808, 906], outDir: [0.68, 0.73] },
     { id: 'rockrimmon', label: 'South Rockrimmon', focus: [938, 211], outDir: [0.88, 0.47] },
   ];
 
@@ -517,7 +549,7 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
         // Native 2-finger pinch-to-zoom in Tour Mode!
         activeStopFocusId = null;
         introHoldRemaining = 0;
-        targetZoom = THREE.MathUtils.clamp(targetZoom * pinchRatio, 0.28, 1.55);
+        targetZoom = THREE.MathUtils.clamp(targetZoom * pinchRatio, TOUR_MIN_ZOOM, TOUR_MAX_ZOOM);
         userScrubCooldown = 2.2;
       } else {
         // Native Apple/Google Maps 3D Free Roam:
@@ -655,7 +687,7 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
     }
     e.preventDefault();
     const step = e.deltaY * 0.0009;
-    targetZoom = Math.max(0.28, Math.min(1.55, targetZoom + step));
+    targetZoom = Math.max(TOUR_MIN_ZOOM, Math.min(TOUR_MAX_ZOOM, targetZoom + step));
   };
 
   const onKeyDown = (e: KeyboardEvent): void => {
@@ -677,9 +709,9 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
     } else if (e.key === 'ArrowDown') {
       targetPitch = Math.max(-0.22, targetPitch - 0.06);
     } else if (e.key === '+' || e.key === '=') {
-      targetZoom = Math.max(0.28, targetZoom - 0.12);
+      targetZoom = Math.max(TOUR_MIN_ZOOM, targetZoom - 0.12);
     } else if (e.key === '-' || e.key === '_') {
-      targetZoom = Math.min(1.55, targetZoom + 0.12);
+      targetZoom = Math.min(TOUR_MAX_ZOOM, targetZoom + 0.12);
     } else if (e.key === ' ') {
       e.preventDefault();
       playing = !playing;
@@ -747,7 +779,7 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
 
     const cxPos = outLook.x + offsetVec.x * horizScale;
     const czPos = outLook.z + offsetVec.z * horizScale;
-    outCam.set(cxPos, Math.max(sampler.getHeight(cxPos, czPos) + 75, outLook.y + Math.max(110, zoomHeight)), czPos);
+    outCam.set(cxPos, Math.max(sampler.getHeight(cxPos, czPos) + 55, outLook.y + Math.max(70, zoomHeight)), czPos);
   }
 
   function applyTourCameraTransform(): void {
@@ -805,7 +837,21 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
       orbit.update();
       return;
     }
-    targetZoom = Math.max(0.28, Math.min(1.55, targetZoom + delta));
+    targetZoom = Math.max(TOUR_MIN_ZOOM, Math.min(TOUR_MAX_ZOOM, targetZoom + delta));
+  }
+
+  function getZoomLimits(): ZoomLimits {
+    if (mode === 'free') {
+      const dist = camera.position.distanceTo(orbit.target);
+      return {
+        canZoomIn: dist > orbit.minDistance + 4,
+        canZoomOut: dist < orbit.maxDistance - 12,
+      };
+    }
+    return {
+      canZoomIn: targetZoom > TOUR_MIN_ZOOM + 0.005,
+      canZoomOut: targetZoom < TOUR_MAX_ZOOM - 0.005,
+    };
   }
 
   function getAzimuthDeg(): number {
@@ -901,6 +947,7 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
     },
     adjustZoom,
     getZoom: () => currentZoom,
+    getZoomLimits,
     resetNorth,
     getAzimuthDeg,
     setFreeView(tx: number, tz: number, dx: number, dy: number, dz: number) {

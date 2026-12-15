@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { computeDropState } from './projection';
-import type { TerrainSampler, TrailFeatureCollection, TrailheadInfo, WorldLayerHandle, WorldPoint2D } from './types';
+import type { OsmRoad, TerrainSampler, TrailFeatureCollection, TrailheadInfo, WorldLayerHandle, WorldPoint2D } from './types';
 
 export interface TrailPath3D {
   id: string;
@@ -32,6 +32,7 @@ export interface TrailsHandle extends WorldLayerHandle {
   getTrailPaths3D(): TrailPath3D[];
   getInteractiveSprites(): THREE.Sprite[];
   setSelectedMarkerId(id: string | null): void;
+  syncCamera(camera: THREE.Camera): void;
 }
 
 export function drape(points: WorldPoint2D[], sampler: TerrainSampler, step: number, lift: number): THREE.Vector3[] {
@@ -60,23 +61,144 @@ export class SurfaceBatch {
   }
 
   strip(sampler: TerrainSampler, path: THREE.Vector3[], width: number, lift: number, hex: number): void {
+    if (path.length < 2) return;
     const color = new THREE.Color(hex);
+    const halfW = width * 0.5;
+    let prevLeft = -1;
+    let prevCenter = -1;
+    let prevRight = -1;
+
+    const pushRow = (lx: number, lz: number, cx: number, cz: number, rx: number, rz: number): [number, number, number] => {
+      const base = this.positions.length / 3;
+      this.vertex(sampler, lx, lz, lift, color);
+      this.vertex(sampler, cx, cz, lift, color);
+      this.vertex(sampler, rx, rz, lift, color);
+      return [base, base + 1, base + 2];
+    };
+
+    const connectRows = (aL: number, aC: number, aR: number, bL: number, bC: number, bR: number): void => {
+      this.indices.push(aL, aC, bL, bL, aC, bC, aC, aR, bC, bC, aR, bR);
+    };
+
     for (let i = 0; i < path.length; i++) {
       const p = path[i];
-      const a = path[i - 1] ?? p;
-      const b = path[i + 1] ?? p;
-      const incoming = new THREE.Vector2(p.x - a.x, p.z - a.z).normalize();
-      const outgoing = new THREE.Vector2(b.x - p.x, b.z - p.z).normalize();
-      const tangent = incoming.clone().add(outgoing).normalize();
-      if (tangent.lengthSq() < 1e-6) tangent.set(1, 0);
-      const radius = width / (2 * Math.max(0.7, tangent.dot(i ? incoming : outgoing)));
-      const n = this.positions.length / 3;
-      for (const side of [-radius, 0, radius]) {
-        this.vertex(sampler, p.x - tangent.y * side, p.z + tangent.x * side, lift, color);
+      const prev = path[i - 1];
+      const next = path[i + 1];
+
+      if (!prev && next) {
+        const dx = next.x - p.x;
+        const dz = next.z - p.z;
+        const len = Math.hypot(dx, dz) || 1;
+        const tx = dx / len;
+        const tz = dz / len;
+        // Left side: (+tz, -tx) * halfW? Check original: p.x - tangent.y * side, p.z + tangent.x * side
+        // For side = -halfW: (p.x + tz * halfW, p.z - tx * halfW)
+        // For side = +halfW: (p.x - tz * halfW, p.z + tx * halfW)
+        [prevLeft, prevCenter, prevRight] = pushRow(p.x + tz * halfW, p.z - tx * halfW, p.x, p.z, p.x - tz * halfW, p.z + tx * halfW);
+        continue;
       }
-      if (i) {
-        this.indices.push(n - 3, n - 2, n, n, n - 2, n + 1, n - 2, n - 1, n + 1, n + 1, n - 1, n + 2);
+
+      if (prev && !next) {
+        const dx = p.x - prev.x;
+        const dz = p.z - prev.z;
+        const len = Math.hypot(dx, dz) || 1;
+        const tx = dx / len;
+        const tz = dz / len;
+        const [nL, nC, nR] = pushRow(p.x + tz * halfW, p.z - tx * halfW, p.x, p.z, p.x - tz * halfW, p.z + tx * halfW);
+        connectRows(prevLeft, prevCenter, prevRight, nL, nC, nR);
+        continue;
       }
+
+      if (!prev || !next) continue;
+
+      const inDx = p.x - prev.x;
+      const inDz = p.z - prev.z;
+      const inLen = Math.hypot(inDx, inDz);
+      const outDx = next.x - p.x;
+      const outDz = next.z - p.z;
+      const outLen = Math.hypot(outDx, outDz);
+      if (inLen < 1e-5 || outLen < 1e-5) continue;
+
+      const inX = inDx / inLen;
+      const inZ = inDz / inLen;
+      const outX = outDx / outLen;
+      const outZ = outDz / outLen;
+      const dot = inX * outX + inZ * outZ;
+
+      if (dot >= 0.86) {
+        let tx = inX + outX;
+        let tz = inZ + outZ;
+        const tLen = Math.hypot(tx, tz) || 1;
+        tx /= tLen;
+        tz /= tLen;
+        const miter = halfW / Math.max(0.86, tx * inX + tz * inZ);
+        const [nL, nC, nR] = pushRow(p.x + tz * miter, p.z - tx * miter, p.x, p.z, p.x - tz * miter, p.z + tx * miter);
+        connectRows(prevLeft, prevCenter, prevRight, nL, nC, nR);
+        prevLeft = nL;
+        prevCenter = nC;
+        prevRight = nR;
+      } else {
+        // Sharp turn / switchback: non-overlapping rounded outer join sharing the SINGLE center vertex `inC`
+        // (prevents alignSurfaces from lifting duplicated center vertices unevenly and creating diagonal hairlines!)
+        const [inL, inC, inR] = pushRow(p.x + inZ * halfW, p.z - inX * halfW, p.x, p.z, p.x - inZ * halfW, p.z + inX * halfW);
+        connectRows(prevLeft, prevCenter, prevRight, inL, inC, inR);
+
+        const outL = this.positions.length / 3;
+        this.vertex(sampler, p.x + outZ * halfW, p.z - outX * halfW, lift, color);
+        const outR = this.positions.length / 3;
+        this.vertex(sampler, p.x - outZ * halfW, p.z + outX * halfW, lift, color);
+        const outC = inC;
+
+        // cross > 0 means turning toward (+Z right-hand in XZ, so side = -halfW / left is outer)
+        const cross = inX * outZ - inZ * outX;
+        const outerSide = cross >= 0 ? -1 : 1;
+        const a0 = Math.atan2(outerSide * inX, -outerSide * inZ);
+        const a1 = Math.atan2(outerSide * outX, -outerSide * outZ);
+        let dAngle = a1 - a0;
+        while (dAngle > Math.PI) dAngle -= Math.PI * 2;
+        while (dAngle < -Math.PI) dAngle += Math.PI * 2;
+
+        const arcSteps = Math.abs(dAngle) > 1.3 ? 4 : 2;
+        const startOuterIdx = outerSide < 0 ? inL : inR;
+        const endOuterIdx = outerSide < 0 ? outL : outR;
+        let lastArcIdx = startOuterIdx;
+        for (let s = 1; s < arcSteps; s++) {
+          const ang = a0 + (dAngle * s) / arcSteps;
+          const vx = p.x + Math.cos(ang) * halfW;
+          const vz = p.z + Math.sin(ang) * halfW;
+          const idx = this.positions.length / 3;
+          this.vertex(sampler, vx, vz, lift, color);
+          if (outerSide < 0) {
+            this.indices.push(inC, lastArcIdx, idx);
+          } else {
+            this.indices.push(inC, idx, lastArcIdx);
+          }
+          lastArcIdx = idx;
+        }
+        if (outerSide < 0) {
+          this.indices.push(inC, lastArcIdx, endOuterIdx);
+        } else {
+          this.indices.push(inC, endOuterIdx, lastArcIdx);
+        }
+
+        prevLeft = outL;
+        prevCenter = outC;
+        prevRight = outR;
+      }
+    }
+  }
+
+  cap(sampler: TerrainSampler, x: number, z: number, radius: number, lift: number, hex: number, segs = 10): void {
+    const color = new THREE.Color(hex);
+    const centerIdx = this.positions.length / 3;
+    this.vertex(sampler, x, z, lift, color);
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      this.vertex(sampler, x + Math.cos(a) * radius, z + Math.sin(a) * radius, lift, color);
+    }
+    for (let i = 0; i < segs; i++) {
+      const next = (i + 1) % segs;
+      this.indices.push(centerIdx, centerIdx + 1 + next, centerIdx + 1 + i);
     }
   }
 
@@ -90,13 +212,17 @@ export class SurfaceBatch {
   }
 }
 
-// Fast ridge-crease clearance pass directly using terrain's pre-built numeric surface height lookup.
+// Fast ridge-crease clearance pass preserving each vertex's stratified base lift above terrain
 export function alignSurfaces(meshes: THREE.Mesh[], sampler: TerrainSampler): void {
   for (const mesh of meshes) {
     const attr = mesh.geometry.getAttribute('position');
     const indexAttr = mesh.geometry.index;
     if (!indexAttr) continue;
     const indices = indexAttr.array;
+    const vertBaseLift = new Float32Array(attr.count);
+    for (let i = 0; i < attr.count; i++) {
+      vertBaseLift[i] = Math.max(0.22, attr.getY(i) - sampler.getHeight(attr.getX(i), attr.getZ(i)));
+    }
     const extraLift = new Float32Array(attr.count);
     for (let i = 0; i < indices.length; i += 3) {
       const i0 = indices[i];
@@ -105,7 +231,8 @@ export function alignSurfaces(meshes: THREE.Mesh[], sampler: TerrainSampler): vo
       const cx = (attr.getX(i0) + attr.getX(i1) + attr.getX(i2)) / 3;
       const cy = (attr.getY(i0) + attr.getY(i1) + attr.getY(i2)) / 3;
       const cz = (attr.getZ(i0) + attr.getZ(i1) + attr.getZ(i2)) / 3;
-      const lift = sampler.getHeight(cx, cz) + 0.18 - cy;
+      const targetClearance = (vertBaseLift[i0] + vertBaseLift[i1] + vertBaseLift[i2]) / 3;
+      const lift = sampler.getHeight(cx, cz) + targetClearance - cy;
       if (lift <= 0) continue;
       const clamped = Math.min(lift, 1.8);
       if (clamped > extraLift[i0]) extraLift[i0] = clamped;
@@ -217,6 +344,9 @@ function createTrailheadBadgeTexture(title: string): THREE.CanvasTexture {
   }
   ctx.closePath();
   ctx.clip();
+  // Opaque base fill guarantees zero transparent gaps inside the badge art where background trails could bleed through!
+  ctx.fillStyle = '#f2e4c7';
+  ctx.fillRect(0, 0, W, H);
 
   drawPoly(
     ctx,
@@ -701,11 +831,11 @@ function createMiniTrailBadgeTexture(title: string, badgeLabel: string, accentHe
     ctx.font = `800 ${fontSize}px ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
   }
   ctx.fillStyle = '#24292d';
-  ctx.fillText(title, cx, 146);
+  ctx.fillText(title, cx, 144);
 
-  ctx.font = '700 18px ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillStyle = '#786851';
-  ctx.fillText('Tap for info', cx, 188);
+  ctx.font = '800 22px ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
+  ctx.fillStyle = '#564734';
+  ctx.fillText('Tap for info', cx, 186);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -714,9 +844,39 @@ function createMiniTrailBadgeTexture(title: string, badgeLabel: string, accentHe
   return tex;
 }
 
-function addDashedBoundary(batch: SurfaceBatch, outline: WorldPoint2D[], sampler: TerrainSampler, dashLen = 18, gapLen = 14): void {
+interface ClosestHit2D {
+  x: number;
+  z: number;
+  distSq: number;
+}
+
+interface RoadHit2D {
+  hit: boolean;
+  pt: WorldPoint2D;
+}
+
+function closestPointOnSegment2D(px: number, pz: number, ax: number, az: number, bx: number, bz: number): ClosestHit2D {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const lenSq = dx * dx + dz * dz;
+  const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq)) : 0;
+  const qx = ax + dx * t;
+  const qz = az + dz * t;
+  return { x: qx, z: qz, distSq: (px - qx) ** 2 + (pz - qz) ** 2 };
+}
+
+function closestPointOnPolyline2D(px: number, pz: number, poly: WorldPoint2D[]): ClosestHit2D {
+  let best = { x: px, z: pz, distSq: Infinity };
+  for (let i = 1; i < poly.length; i++) {
+    const c = closestPointOnSegment2D(px, pz, poly[i - 1][0], poly[i - 1][1], poly[i][0], poly[i][1]);
+    if (c.distSq < best.distSq) best = c;
+  }
+  return best;
+}
+
+function addDashedBoundary(batch: SurfaceBatch, outline: WorldPoint2D[], sampler: TerrainSampler, isBlocked: (x: number, z: number) => boolean, dashLen = 18, gapLen = 14): void {
   const closed = [...outline, outline[0]];
-  const dense = drape(closed, sampler, 5, 1.35);
+  const dense = drape(closed, sampler, 5, 1.66);
   if (dense.length < 2) return;
 
   let dist = 0;
@@ -727,12 +887,12 @@ function addDashedBoundary(batch: SurfaceBatch, outline: WorldPoint2D[], sampler
   for (let i = 0; i < dense.length; i++) {
     const p = dense[i];
     if (i > 0) dist += p.distanceTo(dense[i - 1]);
-    const inDash = dist % period < dashLen;
+    const inDash = dist % period < dashLen && !isBlocked(p.x, p.z);
     if (inDash) {
       currentDash.push(p);
     } else if (currentDash.length >= 2) {
       const hex = dashIndex % 2 === 0 ? 0x2c7d5c : 0xe9f3eb;
-      batch.strip(sampler, currentDash, 2.5, 1.35, hex);
+      batch.strip(sampler, currentDash, 2.5, 1.66, hex);
       dashIndex++;
       currentDash = [];
     } else {
@@ -741,11 +901,11 @@ function addDashedBoundary(batch: SurfaceBatch, outline: WorldPoint2D[], sampler
   }
   if (currentDash.length >= 2) {
     const hex = dashIndex % 2 === 0 ? 0x2c7d5c : 0xe9f3eb;
-    batch.strip(sampler, currentDash, 2.5, 1.35, hex);
+    batch.strip(sampler, currentDash, 2.5, 1.66, hex);
   }
 }
 
-export function buildTrails(trailsData: TrailFeatureCollection, trailheads: TrailheadInfo[], sampler: TerrainSampler): TrailsHandle {
+export function buildTrails(trailsData: TrailFeatureCollection, trailheads: TrailheadInfo[], sampler: TerrainSampler, roads: OsmRoad[] = []): TrailsHandle {
   const group = new THREE.Group();
   const casing = new SurfaceBatch();
   const inner = new SurfaceBatch();
@@ -762,15 +922,267 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     ['unknown', 0xf0dc9e],
   ]);
 
-  const paths: TrailPath3D[] = [];
-  for (const feat of trailsData.features) {
-    const worldPts: WorldPoint2D[] = [];
-    for (const [lon, lat] of feat.geometry.coordinates) {
-      worldPts.push(sampler.latLonToWorld(lat, lon));
+  const diffRankMap = new Map<string, number>([
+    ['access', 0],
+    ['unknown', 0],
+    ['easiest', 1],
+    ['easy', 1],
+    ['intermediate', 2],
+    ['difficult', 3],
+    ['extreme', 3],
+    ['proline', 3],
+  ]);
+
+  // Pre-collect non-path road polylines for endpoint snapping & boundary dash suppression
+  const roadPolys: WorldPoint2D[][] = [];
+  for (const r of roads) {
+    if (r.kind !== 'path' && r.points.length >= 2) roadPolys.push(r.points);
+  }
+  const nearAnyRoad = (x: number, z: number, dist: number): RoadHit2D => {
+    const maxSq = dist * dist;
+    let bestDistSq = Infinity;
+    let bestPt: WorldPoint2D = [x, z];
+    for (const poly of roadPolys) {
+      const c = closestPointOnPolyline2D(x, z, poly);
+      if (c.distSq < bestDistSq) {
+        bestDistSq = c.distSq;
+        bestPt = [c.x, c.z];
+      }
     }
-    const points = drape(worldPts, sampler, 5, 1.15);
-    casing.strip(sampler, points, 8.2, 0.72, 0x7b5e3b);
-    inner.strip(sampler, points, 5.6, 1.15, palette.get(feat.properties.difficulty) ?? 0xf0dc9e);
+    return { hit: bestDistSq <= maxSq, pt: bestPt };
+  };
+
+  // Pre-project all trails into world 2D so we can cleanly route around roundabouts, roads, lots, and T-junctions
+  const rawTrailPolys: WorldPoint2D[][] = [];
+  for (const feat of trailsData.features) {
+    const rawPts: WorldPoint2D[] = [];
+    for (const [lon, lat] of feat.geometry.coordinates) {
+      rawPts.push(sampler.latLonToWorld(lat, lon));
+    }
+    const worldPts: WorldPoint2D[] = [];
+    const isRegionalSouth = /ute valley regional trail, south/i.test(feat.properties.name);
+    for (let i = 0; i < rawPts.length; i++) {
+      const [ax, az] = i > 0 ? rawPts[i - 1] : rawPts[i];
+      const [bx, bz] = rawPts[i];
+      // Subdivide segments near South Rockrimmon roundabout & SE exit road so interpolated chords never dip inside asphalt!
+      const nearRbOrExit = isRegionalSouth && ((bx >= 960 && bx <= 1075 && bz >= 165 && bz <= 250) || (ax >= 960 && ax <= 1075 && az >= 165 && az <= 250));
+      const steps = i > 0 && nearRbOrExit ? Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 4)) : 1;
+      for (let s = i === 0 ? 0 : 1; s <= steps; s++) {
+        let x = ax + ((bx - ax) * s) / steps;
+        let z = az + ((bz - az) * s) / steps;
+        if (isRegionalSouth) {
+          // 1. Maintain >=23.6m clearance around South Rockrimmon roundabout (1011, 187.2, outer asphalt r=18)
+          const dx = x - 1011;
+          const dz = z - 187.2;
+          const d = Math.hypot(dx, dz);
+          if (d < 23.6 && d > 0.1) {
+            x = 1011 + (dx / d) * 23.6;
+            z = 187.2 + (dz / d) * 23.6;
+          }
+          // 2. Shift the SE exit road overlap section (1018..1068, 204..238) ~9.5m southwest toward the park so it clears the road cleanly
+          if (x >= 1014 && x <= 1072 && z >= 200 && z <= 245) {
+            const blendIn = THREE.MathUtils.smoothstep(x, 1014, 1026);
+            const blendOut = 1 - THREE.MathUtils.smoothstep(x, 1054, 1072);
+            const shift = 9.5 * blendIn * blendOut;
+            x -= shift * 0.58;
+            z += shift * 0.81;
+          }
+        }
+        worldPts.push([x, z]);
+      }
+    }
+    const name = feat.properties.name;
+    // Snap Piñon Park Dr. street entrance cleanly to the curb so it never intrudes into the intersection
+    if (/pinion park dr/i.test(name) && worldPts.length >= 2) {
+      if (Math.hypot(worldPts[0][0] + 932, worldPts[0][1] - 594.6) < 12) {
+        worldPts[0] = [-925.35, 588.05];
+      }
+    }
+    // Snap North Douglas Canal start cleanly to the street curb directly opposite Piñon Valley Park's north crosswalk
+    if (/north douglas canal/i.test(name) && worldPts.length >= 2) {
+      if (Math.hypot(worldPts[0][0] + 1096.5, worldPts[0][1] - 389) < 8) {
+        worldPts[0] = [-1094.8, 390.6];
+      }
+    }
+    // Trim Triple Treat end to Vindicator parking lot edge (-805.53, -930.47)
+    if (/^triple treat$/i.test(name) && worldPts.length >= 2) {
+      const last = worldPts.length - 1;
+      if (Math.hypot(worldPts[last][0] + 809, worldPts[last][1] + 934.6) < 10) {
+        worldPts[last] = [-805.53, -930.47];
+      }
+    }
+    // Trim Regional-Vindicator Connector end cleanly to driveway edge (-841, -973.1)
+    if (/regional-vindicator connector/i.test(name) && worldPts.length >= 2) {
+      const last = worldPts.length - 1;
+      if (Math.hypot(worldPts[last][0] + 837.6, worldPts[last][1] + 970.2) < 10) {
+        worldPts[last] = [-841.0, -973.1];
+      }
+    }
+    // Extend Oak Valley Reach dead-end cleanly to the tertiary road curb (-1667.9, -1157.8)
+    if (/oak valley reach/i.test(name) && worldPts.length >= 2) {
+      const last = worldPts.length - 1;
+      if (Math.hypot(worldPts[last][0] + 1676, worldPts[last][1] + 1161.3) < 12) {
+        worldPts.push([-1667.9, -1157.8]);
+      }
+    }
+    // Weld Black & Blue Loop (Black) and (Blue) swapped endpoints to their shared join (1844.43, 831.83)
+    if (/black & blue loop/i.test(name) && worldPts.length >= 2) {
+      if (Math.hypot(worldPts[0][0] - 1844.43, worldPts[0][1] - 831.83) < 3) {
+        worldPts[0] = [1844.43, 831.83];
+      }
+      const last = worldPts.length - 1;
+      if (Math.hypot(worldPts[last][0] - 1844.43, worldPts[last][1] - 831.83) < 3) {
+        worldPts[last] = [1844.43, 831.83];
+      }
+    }
+    rawTrailPolys.push(worldPts);
+  }
+
+  const paths: TrailPath3D[] = [];
+  for (let idx = 0; idx < trailsData.features.length; idx++) {
+    const feat = trailsData.features[idx];
+    const worldPts = rawTrailPolys[idx].map((pt): WorldPoint2D => [pt[0], pt[1]]);
+    const rank = diffRankMap.get(feat.properties.difficulty) ?? 1;
+    // Stratified per-trail lifts strictly ABOVE roads (0.60..1.00) so trail casings are never sliced beside/across roads!
+    const casingLift = 1.06 + rank * 0.032 + (idx % 11) * 0.008;
+    const innerLift = 1.38 + rank * 0.068 + (idx % 11) * 0.014;
+    const colorHex = palette.get(feat.properties.difficulty) ?? 0xf0dc9e;
+
+    let capStart = true;
+    let capEnd = true;
+    let tuckStartLift: number | null = null;
+    let tuckEndLift: number | null = null;
+
+    // Suppress lot/driveway caps at trimmed trailhead terminals
+    if (/^triple treat$|regional-vindicator connector|oak valley reach/i.test(feat.properties.name)) {
+      capEnd = false;
+    }
+    if (/pinion park dr|north douglas canal/i.test(feat.properties.name)) {
+      capStart = false;
+    }
+
+    for (const isStart of [true, false]) {
+      if (worldPts.length < 2) continue;
+      const endIdx = isStart ? 0 : worldPts.length - 1;
+      const [ex, ez] = worldPts[endIdx];
+
+      // Check T-junction against any other trail
+      let bestTrailDistSq = Infinity;
+      let bestTrailPt: WorldPoint2D = [ex, ez];
+      let bestOtherRank = -1;
+      let bestOtherIdx = -1;
+      for (let j = 0; j < rawTrailPolys.length; j++) {
+        if (j === idx) continue;
+        const c = closestPointOnPolyline2D(ex, ez, rawTrailPolys[j]);
+        if (c.distSq < bestTrailDistSq) {
+          bestTrailDistSq = c.distSq;
+          bestTrailPt = [c.x, c.z];
+          bestOtherRank = diffRankMap.get(trailsData.features[j].properties.difficulty) ?? 1;
+          bestOtherIdx = j;
+        }
+      }
+
+      if (bestTrailDistSq <= 8.5 * 8.5 && bestOtherIdx >= 0) {
+        worldPts[endIdx] = bestTrailPt;
+        if (isStart) capStart = false;
+        else capEnd = false;
+        const otherInnerLift = 1.38 + bestOtherRank * 0.068 + (bestOtherIdx % 11) * 0.014;
+        // Tuck terminating trail cleanly beneath the receiving trail's inner ribbon so oblique T-junctions slice crisply with zero slivers!
+        if (innerLift >= otherInnerLift - 0.03) {
+          const targetLift = Math.max(casingLift + 0.06, otherInnerLift - 0.09);
+          if (isStart) tuckStartLift = targetLift;
+          else tuckEndLift = targetLift;
+        }
+      } else if (nearAnyRoad(ex, ez, 8.5).hit) {
+        if (isStart) capStart = false;
+        else capEnd = false;
+      }
+    }
+
+    const points = drape(worldPts, sampler, 5, innerLift);
+
+    // Suppress Triple Treat's rendered blue ribbon across the Vindicator wooden boardwalk so the wooden planks shine cleanly!
+    const renderSegments: THREE.Vector3[][] = [];
+    if (/^triple treat$/i.test(feat.properties.name)) {
+      let current: THREE.Vector3[] = [];
+      for (const p of points) {
+        const onBoardwalk = p.x >= -816 && p.x <= -786 && p.z >= -916 && p.z <= -870;
+        if (onBoardwalk) {
+          if (current.length >= 2) renderSegments.push(current);
+          current = [];
+        } else {
+          current.push(p);
+        }
+      }
+      if (current.length >= 2) renderSegments.push(current);
+    } else {
+      renderSegments.push(points);
+    }
+
+    const innerStartVert = inner.positions.length / 3;
+    for (const seg of renderSegments) {
+      casing.strip(sampler, seg, 8.2, casingLift, 0x7b5e3b);
+      inner.strip(sampler, seg, 5.6, innerLift, colorHex);
+    }
+    const innerEndVert = inner.positions.length / 3;
+
+    // Longitudinal end-tuck so BOTH edge vertices of an oblique terminating ribbon receive the full drop beneath the receiving trail!
+    if ((tuckStartLift !== null || tuckEndLift !== null) && points.length >= 2) {
+      const p0 = points[0];
+      const p1 = points[Math.min(2, points.length - 1)];
+      const sDx = p1.x - p0.x;
+      const sDz = p1.z - p0.z;
+      const sLen = Math.hypot(sDx, sDz) || 1;
+      const sUx = sDx / sLen;
+      const sUz = sDz / sLen;
+
+      const pLast = points[points.length - 1];
+      const pPrev = points[Math.max(0, points.length - 3)];
+      const eDx = pPrev.x - pLast.x;
+      const eDz = pPrev.z - pLast.z;
+      const eLen = Math.hypot(eDx, eDz) || 1;
+      const eUx = eDx / eLen;
+      const eUz = eDz / eLen;
+
+      for (let vi = innerStartVert; vi < innerEndVert; vi++) {
+        const vx = inner.positions[vi * 3];
+        const vz = inner.positions[vi * 3 + 2];
+        let drop = 0;
+        if (tuckStartLift !== null) {
+          const rx = vx - p0.x;
+          const rz = vz - p0.z;
+          const along = rx * sUx + rz * sUz;
+          const perp = Math.abs(rx * sUz - rz * sUx);
+          if (along <= 10 && perp <= 5.5) {
+            const f = 1 - THREE.MathUtils.clamp((along - 2.2) / 7.8, 0, 1);
+            drop = Math.max(drop, (innerLift - tuckStartLift) * f);
+          }
+        }
+        if (tuckEndLift !== null) {
+          const rx = vx - pLast.x;
+          const rz = vz - pLast.z;
+          const along = rx * eUx + rz * eUz;
+          const perp = Math.abs(rx * eUz - rz * eUx);
+          if (along <= 10 && perp <= 5.5) {
+            const f = 1 - THREE.MathUtils.clamp((along - 2.2) / 7.8, 0, 1);
+            drop = Math.max(drop, (innerLift - tuckEndLift) * f);
+          }
+        }
+        if (drop > 0) inner.positions[vi * 3 + 1] -= drop;
+      }
+    }
+    if (points.length >= 2) {
+      if (capStart) {
+        const pStart = points[0];
+        casing.cap(sampler, pStart.x, pStart.z, 4.1, casingLift, 0x7b5e3b);
+        inner.cap(sampler, pStart.x, pStart.z, 2.8, innerLift, colorHex);
+      }
+      if (capEnd) {
+        const pEnd = points[points.length - 1];
+        casing.cap(sampler, pEnd.x, pEnd.z, 4.1, casingLift, 0x7b5e3b);
+        inner.cap(sampler, pEnd.x, pEnd.z, 2.8, innerLift, colorHex);
+      }
+    }
     paths.push({
       id: feat.id,
       name: feat.properties.name,
@@ -779,8 +1191,32 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     });
   }
 
+  const sanbornCampusRoad: WorldPoint2D[] = [
+    [-98, -326],
+    [-116, -264],
+    [-138, -184],
+    [-126, -134],
+    [-52, -92],
+    [22, -76],
+    [70, -104],
+    [90, -124],
+  ];
   const outline = sampler.getParkOutline();
-  if (outline.length) addDashedBoundary(boundary, outline, sampler, 18, 14);
+  if (outline.length) {
+    const isBoundaryBlocked = (x: number, z: number): boolean => {
+      // Clear South Rockrimmon roundabout, Sanborn campus road, & trailhead entrances/connectors
+      if (Math.hypot(x - 1011, z - 187.2) < 23.5) return true;
+      if (Math.hypot(x + 170, z - 643) < 16) return true;
+      if (Math.hypot(x + 928, z - 592) < 14) return true;
+      if (closestPointOnPolyline2D(x, z, sanbornCampusRoad).distSq <= 7.5 * 7.5) return true;
+      if (nearAnyRoad(x, z, 9.5).hit) return true;
+      for (const poly of rawTrailPolys) {
+        if (closestPointOnPolyline2D(x, z, poly).distSq <= 8.5 * 8.5) return true;
+      }
+      return false;
+    };
+    addDashedBoundary(boundary, outline, sampler, isBoundaryBlocked, 18, 14);
+  }
 
   const batches = [casing, inner, boundary];
   const ribbons: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>[] = [];
@@ -791,6 +1227,9 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
       vertexColors: true,
       transparent: true,
       depthWrite: order !== 2,
+      polygonOffset: true,
+      polygonOffsetFactor: -(order + 1),
+      polygonOffsetUnits: -(order + 1),
       emissive: order === 2 ? 0x1e4a38 : 0,
       emissiveIntensity: order === 2 ? 0.28 : 0,
     });
@@ -819,11 +1258,16 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     id: string;
     anchor: THREE.Group;
     sprite: THREE.Sprite;
+    stem?: THREE.Mesh;
+    baseStemH: number;
     groundY: number;
     baseSpriteY: number;
     baseScaleX: number;
     baseScaleY: number;
+    isTrailhead: boolean;
+    isLandmark: boolean;
     curMult: number;
+    distScale: number;
     phase: number;
     startAt: number;
   }
@@ -831,20 +1275,50 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
   const markers: FloatingMarker[] = [];
   const interactiveSprites: THREE.Sprite[] = [];
 
-  const sharedThStemGeo = new THREE.CylinderGeometry(0.9, 0.4, 34, 6);
+  // Unit-height stems anchored at base y=0 so scaling stem.scale.y keeps them planted on ground
+  const sharedThStemGeo = new THREE.CylinderGeometry(0.85, 0.38, 1, 6).translate(0, 0.5, 0);
   const sharedThStemMat = new THREE.MeshStandardMaterial({
     color: 0x5c8054,
     flatShading: true,
     transparent: true,
     opacity: 0.72,
   });
-  const sharedThRingGeo = new THREE.RingGeometry(4.5, 8.2, 12).rotateX(-Math.PI / 2);
   const sharedThRingMat = new THREE.MeshBasicMaterial({
     color: 0x5c8054,
     side: THREE.DoubleSide,
     transparent: true,
     opacity: 0.65,
+    depthWrite: false,
   });
+
+  function buildDrapedRing(cx: number, cz: number, groundY: number, innerR = 4.2, outerR = 7.6, segs = 16): THREE.BufferGeometry {
+    const pos: number[] = [];
+    const idx: number[] = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      const ix = cx + ca * innerR;
+      const iz = cz + sa * innerR;
+      const ox = cx + ca * outerR;
+      const oz = cz + sa * outerR;
+      // Drape both ring radii smoothly over sloped terrain with uniform 1.8m clearance above local ground!
+      pos.push(ca * innerR, sampler.getHeight(ix, iz) - groundY + 1.85, sa * innerR);
+      pos.push(ca * outerR, sampler.getHeight(ox, oz) - groundY + 1.85, sa * outerR);
+    }
+    for (let i = 0; i < segs; i++) {
+      const next = (i + 1) % segs;
+      const i0 = i * 2;
+      const o0 = i * 2 + 1;
+      const i1 = next * 2;
+      const o1 = next * 2 + 1;
+      idx.push(i0, o0, i1, i1, o0, o1);
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setIndex(idx);
+    return geo;
+  }
 
   for (let idx = 0; idx < trailheads.length; idx++) {
     const th = trailheads[idx];
@@ -876,19 +1350,21 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
         depthWrite: false,
       }),
     );
+    // Anchor sprite at its bottom pointer tip so it connects pixel-perfectly to the stem from every camera angle!
+    sprite.center.set(0.5, 0.04);
     sprite.scale.set(112, 122, 1);
-    sprite.position.set(0, 86, 0);
+    sprite.position.set(0, 26, 0);
     sprite.renderOrder = 6;
     sprite.userData.markerInfo = info;
     anchor.add(sprite);
     interactiveSprites.push(sprite);
 
     const stem = new THREE.Mesh(sharedThStemGeo, sharedThStemMat);
-    stem.position.set(0, 17, 0);
+    stem.scale.set(1, 26, 1);
     anchor.add(stem);
 
-    const ring = new THREE.Mesh(sharedThRingGeo, sharedThRingMat);
-    ring.position.set(0, 1.5, 0);
+    const ring = new THREE.Mesh(buildDrapedRing(th.x, th.z, groundY), sharedThRingMat);
+    ring.renderOrder = 4;
     anchor.add(ring);
 
     group.add(anchor);
@@ -896,11 +1372,16 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
       id: markerId,
       anchor,
       sprite,
+      stem,
+      baseStemH: 26,
       groundY,
-      baseSpriteY: 86,
+      baseSpriteY: 26,
       baseScaleX: 112,
       baseScaleY: 122,
+      isTrailhead: true,
+      isLandmark: false,
       curMult: 1,
+      distScale: 1,
       phase: idx * 1.35,
       startAt: 0.54 + (0.14 * idx) / Math.max(1, trailheads.length - 1),
     });
@@ -949,8 +1430,17 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     ['unknown', '#7d8a68'],
   ]);
 
-  const miniStemGeo = new THREE.CylinderGeometry(0.55, 0.3, 18, 6);
-  const landmarkStemGeo = new THREE.CylinderGeometry(0.55, 0.3, 24, 6);
+  const miniStemGeo = new THREE.CylinderGeometry(0.5, 0.28, 1, 6).translate(0, 0.5, 0);
+
+  function normalizeDifficultyLabel(raw: string, difficulty: string): string {
+    if (difficulty === 'difficult' || difficulty === 'extreme' || difficulty === 'proline' || /difficult/i.test(raw)) {
+      return 'Difficult';
+    }
+    if (difficulty === 'intermediate') return 'Intermediate';
+    if (difficulty === 'easy' || difficulty === 'easiest') return 'Easy';
+    if (difficulty === 'access') return 'Access';
+    return raw;
+  }
 
   function addMiniMarker(info: MarkerInfo, accentHex: string, badgeLabel: string, idx: number, isLandmark = false): void {
     const anchor = new THREE.Group();
@@ -967,9 +1457,11 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
         depthWrite: false,
       }),
     );
-    const baseW = isLandmark ? 76 : 64;
-    const baseH = isLandmark ? 52 : 44;
-    const baseY = isLandmark ? 56 : 40;
+    const baseW = isLandmark ? 78 : 70;
+    const baseH = isLandmark ? 53 : 48;
+    const baseY = isLandmark ? 28 : 16;
+    // Pivot directly at bottom pointer tip so the vertical stem meets the tip with zero parallax offset!
+    sprite.center.set(0.5, 0.05);
     sprite.scale.set(baseW, baseH, 1);
     sprite.position.set(0, baseY, 0);
     sprite.renderOrder = 5;
@@ -977,21 +1469,29 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     anchor.add(sprite);
     interactiveSprites.push(sprite);
 
-    const stemH = isLandmark ? 24 : 18;
-    const stem = new THREE.Mesh(isLandmark ? landmarkStemGeo : miniStemGeo, new THREE.MeshStandardMaterial({ color: accentHex, flatShading: true, transparent: true, opacity: 0.72 }));
-    stem.position.set(0, stemH / 2 + 1, 0);
-    anchor.add(stem);
+    // Omit ground-piercing pole on the Stone Arch landmark so nothing pokes through the open sandstone archway!
+    let stem: THREE.Mesh | undefined;
+    if (!isLandmark) {
+      stem = new THREE.Mesh(miniStemGeo, new THREE.MeshStandardMaterial({ color: accentHex, flatShading: true, transparent: true, opacity: 0.72 }));
+      stem.scale.set(1, baseY, 1);
+      anchor.add(stem);
+    }
 
     group.add(anchor);
     markers.push({
       id: info.id,
       anchor,
       sprite,
+      stem,
+      baseStemH: isLandmark ? 0 : baseY,
       groundY,
       baseSpriteY: baseY,
       baseScaleX: baseW,
       baseScaleY: baseH,
+      isTrailhead: false,
+      isLandmark,
       curMult: 1,
+      distScale: 1,
       phase: 0.7 + idx * 0.9,
       startAt: 0.62 + (0.18 * idx) / 12,
     });
@@ -1080,14 +1580,15 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
       accentColor: new THREE.Color(accent).getHex(),
     });
 
+    const cleanDiffLabel = normalizeDifficultyLabel(feat.properties.difficultyLabel, feat.properties.difficulty);
     addMiniMarker(
       {
         id: markerId,
         kind: 'trail',
         title: displayName,
-        subtitle: feat.properties.difficultyLabel,
+        subtitle: cleanDiffLabel,
         description: trailNotes.get(displayName) ?? 'Multi-use natural surface trail inside Ute Valley Park.',
-        difficulty: feat.properties.difficultyLabel,
+        difficulty: cleanDiffLabel,
         difficultyColor: accent,
         lengthMiles: Math.max(0.1, Math.round((meters / 1609.34) * 100) / 100),
         condition: feat.properties.conditionLabel,
@@ -1095,7 +1596,7 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
         z: midPt.z,
       },
       accent,
-      feat.properties.difficultyLabel,
+      cleanDiffLabel,
       idx,
       false,
     );
@@ -1118,6 +1619,18 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
   );
 
   let selectedMarkerId: string | null = null;
+  const markerWorldPos = new THREE.Vector3();
+
+  function syncCamera(camera: THREE.Camera): void {
+    for (const m of markers) {
+      markerWorldPos.copy(m.anchor.position);
+      const dist = camera.position.distanceTo(markerWorldPos);
+      // Cap projected screen size cleanly at max zoom so badges never crop off the top of the viewport or obscure lots/arch!
+      const refDist = m.isTrailhead ? 520 : 420;
+      const minScale = m.isTrailhead ? 0.28 : 0.34;
+      m.distScale = THREE.MathUtils.clamp(dist / refDist, minScale, 1.12);
+    }
+  }
 
   function updateBuild(p: number): void {
     const fade = THREE.MathUtils.smoothstep(p, 0.24, 0.64);
@@ -1126,7 +1639,8 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
       mesh.visible = fade > 0;
       mesh.material.opacity = fade * (i === 2 ? 0.85 : 1);
       const indexCount = mesh.geometry.index?.count ?? 0;
-      mesh.geometry.setDrawRange(0, 12 * Math.floor((indexCount * Math.min(1, fade * 1.15)) / 12));
+      const drawCount = fade >= 0.99 ? indexCount : 3 * Math.floor((indexCount * Math.min(1, fade * 1.15)) / 3);
+      mesh.geometry.setDrawRange(0, drawCount);
     }
     for (const m of markers) {
       const state = computeDropState(p, m.startAt, 0.14, 175);
@@ -1140,6 +1654,7 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
   return {
     group,
     updateBuild,
+    syncCamera,
     updateLive(dt, elapsed, buildProgress) {
       recolor(THREE.MathUtils.clamp(target, blend - dt * 4, blend + dt * 4));
       const hasTrailHighlight = selectedMarkerId !== null && trailHighlightSpecs.has(selectedMarkerId);
@@ -1147,11 +1662,19 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
         const damp = 1 - Math.exp(-9 * Math.min(0.05, dt));
         for (const m of markers) {
           const isSelected = m.id === selectedMarkerId;
-          const targetMult = isSelected ? 1.55 : 1.0;
+          const targetMult = isSelected ? 1.48 : 1.0;
           m.curMult += (targetMult - m.curMult) * damp;
-          m.sprite.scale.set(m.baseScaleX * m.curMult, m.baseScaleY * m.curMult, 1);
-          m.sprite.renderOrder = isSelected ? 20 : m.baseScaleX > 90 ? 6 : 5;
-          m.sprite.position.y = m.baseSpriteY + (isSelected ? 10 : 0) + Math.sin(elapsed * 1.7 + m.phase) * 3.8;
+          const totalScale = m.curMult * m.distScale;
+          m.sprite.scale.set(m.baseScaleX * totalScale, m.baseScaleY * totalScale, 1);
+          m.sprite.renderOrder = isSelected ? 20 : m.isTrailhead ? 6 : 5;
+          const bob = Math.sin(elapsed * 1.7 + m.phase) * (2.6 * m.distScale);
+          if (m.isLandmark) {
+            m.sprite.position.y = m.baseSpriteY + (isSelected ? 6 : 0) + bob;
+          } else {
+            const stemH = Math.max(4, m.baseStemH * m.distScale) + (isSelected ? 5 * m.distScale : 0);
+            if (m.stem) m.stem.scale.set(Math.max(0.55, m.distScale), stemH, Math.max(0.55, m.distScale));
+            m.sprite.position.y = stemH + bob;
+          }
         }
         const baseTargetOpacity = hasTrailHighlight ? 0.55 : 1.0;
         ribbons[0].material.opacity += (baseTargetOpacity - ribbons[0].material.opacity) * damp;

@@ -67,12 +67,40 @@ function principalEdge(points: Point[]): number {
 
 function buildStreets(osm: OsmFeaturesData, sampler: TerrainSampler, surface: SurfaceBatch): THREE.Vector3[][] {
   const routes: Array<{ path: THREE.Vector3[]; score: number }> = [];
-  for (const { kind, isLocal, points } of osm.roads) {
+  for (let roadIdx = 0; roadIdx < osm.roads.length; roadIdx++) {
+    const { kind, isLocal, points } = osm.roads[roadIdx];
     if (kind === 'path' || points.length < 2) continue;
+    // Replace raw OSM roundabout ring at South Rockrimmon (1011, 187.2) with our crisp custom roundabout geometry
+    if (points.length >= 8 && points.every(([px, pz]) => Math.hypot(px - 1011, pz - 187.2) < 24)) {
+      continue;
+    }
     const major = kind === 'motorway' || kind === 'trunk' || kind === 'primary' || kind === 'secondary';
-    const width = major ? 15 : kind === 'tertiary' ? 11 : 8;
-    const path = drape(points, sampler, 20, 0.8);
-    surface.strip(sampler, path, width, 0.8, major ? 0x565e68 : width === 11 ? 0x616973 : 0x717982);
+    const isTertiary = kind === 'tertiary';
+    const width = major ? 15 : isTertiary ? 11 : 8;
+    const roadHex = major ? 0x565e68 : isTertiary ? 0x616973 : 0x717982;
+    // Stratified lifts by road class + per-road stagger prevent z-fighting at intersections and stop minor streets from poking across major dashes!
+    const roadLift = major ? 0.94 + (roadIdx % 5) * 0.012 : isTertiary ? 0.78 + (roadIdx % 5) * 0.01 : 0.6 + (roadIdx % 7) * 0.01;
+    // Locally ease Tech Center Dr east by ~6m beside Black & Blue Loop so road and trail keep clean ~10.8m separation
+    const roadPts: Point[] = isTertiary
+      ? points.map(([rx, rz]): Point => {
+          if (rx >= 1805 && rx <= 1858 && rz >= 830 && rz <= 965) {
+            const b1 = THREE.MathUtils.smoothstep(rz, 830, 850);
+            const b2 = 1 - THREE.MathUtils.smoothstep(rz, 935, 965);
+            return [rx + 6.0 * b1 * b2, rz];
+          }
+          return [rx, rz];
+        })
+      : points;
+    const path = drape(roadPts, sampler, 20, roadLift);
+    surface.strip(sampler, path, width, roadLift, roadHex);
+    // Seal road-way endpoints & cul-de-sac spurs with subtle recessed end-caps so curved junctions never show triangular grass notches!
+    if (path.length >= 2) {
+      const capLift = roadLift - 0.012;
+      const p0 = path[0];
+      const p1 = path[path.length - 1];
+      surface.cap(sampler, p0.x, p0.z, width * 0.5, capLift, roadHex, 8);
+      surface.cap(sampler, p1.x, p1.z, width * 0.5, capLift, roadHex, 8);
+    }
     let length = 0;
     let nextDash = 0;
     let distance = Infinity;
@@ -86,7 +114,7 @@ function buildStreets(osm: OsmFeaturesData, sampler: TerrainSampler, surface: Su
           const start = Math.max(0, nextDash - length);
           const end = Math.min(span, nextDash + 7 - length);
           if (end > start) {
-            surface.strip(sampler, [a.clone().lerp(b, start / span), a.clone().lerp(b, end / span)], 1, 1.12, 0xffebbe);
+            surface.strip(sampler, [a.clone().lerp(b, start / span), a.clone().lerp(b, end / span)], 1, 1.24, 0xffebbe);
           }
           if (nextDash + 7 > length + span) break;
           nextDash += 18;
@@ -94,7 +122,7 @@ function buildStreets(osm: OsmFeaturesData, sampler: TerrainSampler, surface: Su
       }
       length += span;
     }
-    if ((major || isLocal || kind === 'tertiary') && length > 300) {
+    if ((major || isLocal || isTertiary) && length > 300) {
       routes.push({ path, score: length - distance * 0.65 + (isLocal ? 1500 : 0) });
     }
   }
@@ -107,7 +135,7 @@ function buildStreets(osm: OsmFeaturesData, sampler: TerrainSampler, surface: Su
   return roadPaths;
 }
 
-export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[], sampler: TerrainSampler, trailPaths: Array<{ points: THREE.Vector3[] }> = []): LandmarksHandle {
+export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[], sampler: TerrainSampler, trailPaths: Array<{ points: THREE.Vector3[] }> = []): LandmarksHandle {
   const group = new THREE.Group();
   const surface = new SurfaceBatch();
   const roadPaths = buildStreets(osm, sampler, surface);
@@ -117,6 +145,17 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
 
   function pad(points: Point[], hex: number, lift: number): void {
     const color = new THREE.Color(hex);
+    // Weld coincident vertices within each pad so alignSurfaces lifts shared edges uniformly (eliminating diagonal hairline cracks!)
+    const welded = new Map<string, number>();
+    function getWeldedIndex(x: number, z: number): number {
+      const key = `${Math.round(x * 50)},${Math.round(z * 50)}`;
+      const existing = welded.get(key);
+      if (existing !== undefined) return existing;
+      const idx = surface.positions.length / 3;
+      surface.vertex(sampler, x, z, lift, color);
+      welded.set(key, idx);
+      return idx;
+    }
     function triangle(a: Point, b: Point, c: Point): void {
       const corners: [Point, Point, Point] = [a, b, c];
       const l0 = Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -133,9 +172,10 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
         triangle(mid, q, r);
         return;
       }
-      const n = surface.positions.length / 3;
-      for (const [x, z] of corners) surface.vertex(sampler, x, z, lift, color);
-      surface.indices.push(n, n + 2, n + 1);
+      const i0 = getWeldedIndex(a[0], a[1]);
+      const i1 = getWeldedIndex(b[0], b[1]);
+      const i2 = getWeldedIndex(c[0], c[1]);
+      surface.indices.push(i0, i2, i1);
     }
     const contourPts: THREE.Vector2[] = [];
     for (const [x, z] of points) contourPts.push(new THREE.Vector2(x, z));
@@ -155,16 +195,7 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
     parkingSpots.push({ x, z, angle, isBus });
   }
 
-  const modeledLotAnchors: Array<[number, number, number]> = [[1862, 945, 95]];
-  for (const { points } of osm.parkingLots) {
-    const b = bounds(points);
-    const cx = (b.minX + b.maxX) / 2;
-    const cz = (b.minZ + b.maxZ) / 2;
-    const nearModeled = modeledLotAnchors.some(([ax, az, r]) => Math.hypot(cx - ax, cz - az) <= r);
-    if (!nearModeled) continue;
-    pad(points, 0x555d68, 0.95);
-    avoidBoxes.push(b);
-  }
+  // Skip raw OSM parking polygons so Tech Center doesn't render a stray asphalt pad in the I-25 median.
 
   const roadSegments: Array<[number, number, number, number]> = [];
   for (const { kind, points } of osm.roads) {
@@ -220,15 +251,13 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
       }
     }
   }
-  const tech = trailheads.find((h) => h.id === 3);
-
-  // 1. Vindicator Trailhead (exact z18 satellite lot, 22 standard + 1 accessible = 23 spaces)
+  // 1. Vindicator Trailhead (exact z18 satellite lot, 22 standard + 1 accessible = 23 spaces, all vehicles cleanly inside asphalt)
   const vindLotPoly: Point[] = [
-    [-839, -956],
-    [-827, -965],
-    [-802, -939],
-    [-816, -925],
-    [-844, -951],
+    [-843, -958],
+    [-829, -970],
+    [-798, -938],
+    [-814, -922],
+    [-847, -950],
   ];
   pad(vindLotPoly, 0x555d68, 1.05);
   avoidBoxes.push(bounds(vindLotPoly));
@@ -236,6 +265,7 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
     sampler,
     drape(
       [
+        [-818, -989],
         [-825, -983],
         [-835, -974],
         [-841, -965],
@@ -244,16 +274,16 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
       ],
       sampler,
       5,
-      0.96,
+      0.86,
     ),
     9.0,
-    0.96,
+    0.86,
     0x555d68,
   );
   const vindFrame = frame(-822, -945, 0.785);
-  const vindStallW = 3.45;
+  const vindStallW = 3.18;
   for (const rowSign of [-1, 1]) {
-    const v = rowSign * 6.8;
+    const v = rowSign * 6.0;
     const cols = rowSign < 0 ? 12 : 11;
     for (let i = 0; i <= cols; i++) {
       const u = (i - cols / 2) * vindStallW;
@@ -263,7 +293,7 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
       if (i < cols) {
         if (isAda) {
           const [ax, az] = vindFrame(u + vindStallW / 2, v);
-          pad(rectangle(frame(ax, az, 0.785), vindStallW - 0.5, 4.4), 0x2b74c2, 1.3);
+          pad(rectangle(frame(ax, az, 0.785), vindStallW - 0.45, 4.4), 0x2b74c2, 1.3);
         }
         if (!isAda && i % 2 === 0) {
           spot(vindFrame(u + vindStallW / 2, v), -0.785 + (rowSign > 0 ? Math.PI : 0), false, 4.8);
@@ -272,51 +302,75 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
     }
   }
 
-  // 2. South Rockrimmon Trailhead + Ute Valley Trail roundabout (28 standard + 2 accessible = 30 spaces)
-  const rbCx = 1007;
-  const rbCz = 191;
-  const rbCircle = (r: number): Point[] => {
-    const pts: Point[] = [];
-    for (let i = 0; i < 24; i++) {
-      const a = (i / 24) * Math.PI * 2;
-      pts.push([rbCx + Math.cos(a) * r, rbCz + Math.sin(a) * r]);
+  // 2. South Rockrimmon Trailhead + Ute Valley Trail roundabout (single welded concentric annuli + center fan: zero stacked-disk cracks!)
+  const rbCx = 1011;
+  const rbCz = 187.2;
+  {
+    const segs = 28;
+    const colGrass = new THREE.Color(0x7e994e);
+    const colStone = new THREE.Color(0xc79276);
+    const colAsphalt = new THREE.Color(0x565e68);
+    const pushRing = (r: number, lift: number, col: THREE.Color): number[] => {
+      const ids: number[] = [];
+      for (let i = 0; i < segs; i++) {
+        const a = (i / segs) * Math.PI * 2;
+        const idx = surface.positions.length / 3;
+        surface.vertex(sampler, rbCx + Math.cos(a) * r, rbCz + Math.sin(a) * r, lift, col);
+        ids.push(idx);
+      }
+      return ids;
+    };
+    const connectRing = (innerIds: number[], outerIds: number[]): void => {
+      for (let i = 0; i < segs; i++) {
+        const j = (i + 1) % segs;
+        surface.indices.push(innerIds[i], outerIds[i], innerIds[j], innerIds[j], outerIds[i], outerIds[j]);
+      }
+    };
+    const centerIdx = surface.positions.length / 3;
+    surface.vertex(sampler, rbCx, rbCz, 1.06, colGrass);
+    const grassOuter = pushRing(8.4, 1.06, colGrass);
+    for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % segs;
+      surface.indices.push(centerIdx, grassOuter[j], grassOuter[i]);
     }
-    return pts;
-  };
-  pad(rbCircle(19), 0x565e68, 0.92);
-  pad(rbCircle(12.8), 0xc79276, 1.12);
-  pad(rbCircle(9.4), 0x7e994e, 1.32);
+    const stoneInner = pushRing(8.4, 1.0, colStone);
+    const stoneOuter = pushRing(11.6, 0.96, colStone);
+    connectRing(stoneInner, stoneOuter);
+    const asphaltInner = pushRing(11.6, 0.9, colAsphalt);
+    const asphaltOuter = pushRing(18.0, 0.88, colAsphalt);
+    connectRing(asphaltInner, asphaltOuter);
+  }
   avoidBoxes.push({ minX: rbCx - 22, maxX: rbCx + 22, minZ: rbCz - 22, maxZ: rbCz + 22 });
 
   const srLotPoly: Point[] = [
-    [905, 208],
-    [908, 194],
-    [921, 188],
-    [940, 189],
-    [958, 199],
-    [972, 211],
-    [972, 228],
-    [954, 236],
-    [932, 233],
-    [911, 221],
+    [902, 210],
+    [906, 192],
+    [921, 185],
+    [938, 192],
+    [954, 203],
+    [968, 215],
+    [972, 232],
+    [955, 241],
+    [930, 237],
+    [908, 224],
   ];
   pad(srLotPoly, 0x555d68, 1.05);
   pad(
     [
-      [908, 213],
-      [912, 209],
-      [917, 211],
-      [913, 216],
+      [906, 214],
+      [911, 209],
+      [917, 212],
+      [912, 217],
     ],
     0xd0b892,
     1.28,
   );
   pad(
     [
-      [952, 228],
-      [958, 225],
-      [965, 227],
-      [959, 232],
+      [952, 229],
+      [959, 225],
+      [967, 228],
+      [960, 234],
     ],
     0xd0b892,
     1.28,
@@ -327,54 +381,70 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
     sampler,
     drape(
       [
-        [1003, 208],
-        [996, 218],
-        [984, 224],
-        [970, 223],
-        [960, 219],
+        [999, 197],
+        [993, 211],
+        [982, 222],
+        [969, 222],
+        [959, 218],
       ],
       sampler,
       5,
-      0.98,
+      0.84,
     ),
-    9.2,
-    0.98,
+    9.0,
+    0.84,
     0x555d68,
   );
-  const srFrame = frame(939, 211, 0.5);
-  const srStallW = 3.55;
+  const srFrame = frame(939, 212, 0.5);
+  const srStallW = 3.68;
   const srRows: Array<{ v: number; cols: number; uShift: number; adaCount: number; faceSign: number }> = [
-    { v: -10.8, cols: 12, uShift: 1.5, adaCount: 2, faceSign: -1 },
-    { v: -0.6, cols: 9, uShift: -1.5, adaCount: 0, faceSign: 1 },
-    { v: 9.6, cols: 9, uShift: -1.5, adaCount: 0, faceSign: 1 },
+    { v: -11.6, cols: 12, uShift: 1.5, adaCount: 2, faceSign: -1 },
+    { v: -0.2, cols: 9, uShift: -1.5, adaCount: 0, faceSign: 1 },
+    { v: 11.2, cols: 9, uShift: -1.5, adaCount: 0, faceSign: 1 },
   ];
   for (const row of srRows) {
     for (let i = 0; i <= row.cols; i++) {
       const u = (i - row.cols / 2) * srStallW + row.uShift;
       const isAda = i < row.adaCount;
       const borderAda = i <= row.adaCount && row.adaCount > 0;
-      paint([srFrame(u, row.v - 2.3), srFrame(u, row.v + 2.3)], 0.24, 1.38, borderAda ? 0x3b88d8 : 0xd9d8c7);
+      paint([srFrame(u, row.v - 2.65), srFrame(u, row.v + 2.65)], 0.24, 1.38, borderAda ? 0x3b88d8 : 0xd9d8c7);
       if (i < row.cols) {
         const cx = u + srStallW / 2;
         if (isAda) {
           const [ax, az] = srFrame(cx, row.v);
-          pad(rectangle(frame(ax, az, 0.5), srStallW - 0.5, 4.0), 0x2b74c2, 1.3);
+          pad(rectangle(frame(ax, az, 0.5), srStallW - 0.5, 4.6), 0x2b74c2, 1.3);
         }
         if (!isAda && i % 2 === 0 && lotRng() < 0.68) {
-          spot(srFrame(cx, row.v), -0.5 + (row.faceSign > 0 ? Math.PI : 0), false, 6.0);
+          spot(srFrame(cx, row.v), -0.5 + (row.faceSign > 0 ? Math.PI : 0), false, 6.2);
         }
       }
     }
   }
 
-  // 3. Tech Center & Rockrimmon Shopping Center lots
-  lot(tech?.x ?? 1862, tech?.z ?? 945, 4, 2, -1.2, false, 0.45);
+  // 3. Tech Center Trailhead — straight-in perpendicular dirt parking row tucked cleanly between
+  // Black & Blue Loop trail and the park boundary (west of Tech Center Dr) + Rockrimmon Shopping lot
+  const techPulloutLine: Point[] = [
+    [1804.8, 916.8],
+    [1807.5, 908.8],
+    [1810.2, 900.8],
+    [1812.8, 893.2],
+  ];
+  surface.strip(sampler, drape(techPulloutLine, sampler, 5, 0.76), 7.4, 0.76, 0xcab48b);
+  surface.cap(sampler, 1804.8, 916.8, 3.7, 0.75, 0xcab48b, 8);
+  surface.cap(sampler, 1812.8, 893.2, 3.7, 0.75, 0xcab48b, 8);
+  avoidBoxes.push({ minX: 1796, maxX: 1820, minZ: 886, maxZ: 924 });
+  // Point noses WNW perpendicular to Tech Center Dr (straight-in parking facing the park boundary)
+  const techPerpAngle = Math.atan2(-0.946, -0.325);
+  spot([1805.5, 913.8], techPerpAngle, false, 5.2);
+  spot([1807.5, 908.1], techPerpAngle, false, 5.2);
+  spot([1809.5, 902.4], techPerpAngle, false, 5.2);
+  spot([1811.4, 896.6], techPerpAngle, false, 5.2);
   lot(334, -810, 8, 2, 0.14, false, 0.58);
 
   // 4. Popes Valley Trailhead connector
   avoidBoxes.push({ minX: -183, maxX: -158, minZ: 582, maxZ: 646 });
   const popesConnectorMain: Point[] = [
-    [-170, 647],
+    [-169.87, 645.35],
     [-169, 634],
     [-166, 626],
     [-171, 614],
@@ -390,19 +460,21 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
   surface.strip(sampler, drape(popesConnectorMain, sampler, 5, 1.16), 5.2, 1.16, 0xe6d6ad);
   surface.strip(sampler, drape(popesConnectorWest, sampler, 5, 0.85), 6.8, 0.85, 0x7b5e3b);
   surface.strip(sampler, drape(popesConnectorWest, sampler, 5, 1.16), 4.6, 1.16, 0xe6d6ad);
-  spot([-184, 646], 0.15);
-  spot([-152, 644], -0.08);
+  // Parallel-parked flush along Popes Valley Dr north curb (exact road segment tangents!)
+  spot([-184.1, 650.2], 1.842, false, 5.5);
+  spot([-152.0, 647.0], -1.564, false, 5.5);
 
   function sidewalk(pts: Point[], width = 3.2): void {
     surface.strip(sampler, drape(pts, sampler, 6, 1.22), width, 1.22, 0xe4dfd1);
   }
-  function campusRoad(pts: Point[], width = 8.4): void {
-    surface.strip(sampler, drape(pts, sampler, 6, 0.94), width, 0.94, 0x626a74);
+  function campusRoad(pts: Point[], width = 8.4, lift = 0.82, hex = 0x5c646e): void {
+    surface.strip(sampler, drape(pts, sampler, 6, lift), width, lift, hex);
   }
   function connectToRoad(pt: Point, width = 8.8): void {
     const rp = nearestRoadPoint(pt[0], pt[1]);
     if (rp && Math.hypot(rp[0] - pt[0], rp[1] - pt[1]) > 2) {
-      campusRoad([pt, rp], width);
+      // Strictly below major arterials (0.94) so driveways never protrude across arterial asphalt!
+      campusRoad([pt, rp], width, 0.82, 0x5c646e);
     }
   }
 
@@ -547,13 +619,13 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
   sidewalk(
     [
       [-540, -730],
-      [-468, -730],
+      [-460, -722],
     ],
     2.8,
   );
   sidewalk(
     [
-      [-394, -742],
+      [-400, -742],
       [-348, -724],
     ],
     3.2,
@@ -568,8 +640,8 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
   sidewalk([evEastFrame(-28, 17), evEastFrame(24, 17)], 3.0);
   sidewalk(
     [
-      [-422, -672],
-      [-382, -660],
+      [-410, -666],
+      [-379.5, -659.46],
     ],
     2.8,
   );
@@ -592,12 +664,13 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
       [90, -242],
       [90, -124],
       [148, -124],
-      [174, -144],
-      [186, -144],
+      [176, -144],
     ],
-    9.0,
+    8.2,
+    0.72,
+    0x717982,
   );
-  connectToRoad([132, -472], 9.0);
+  connectToRoad([132, -472], 8.2);
   campusRoad(
     [
       [-98, -326],
@@ -610,6 +683,8 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
       [90, -124],
     ],
     7.6,
+    0.72,
+    0x717982,
   );
   const hpMainLot: Point[] = [
     [-112, -338],
@@ -626,19 +701,17 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
     const [ix, iz] = hpFrame(islandU, 0);
     pad(rectangle(frame(ix, iz, 0.44), 6.5, 34), 0xd2be9b, 1.22);
   }
-  for (const bayU of [-28, 16, 60]) {
+  for (const bayU of [-28, 16, 50]) {
+    for (const vLine of [-16, -8, 0, 8, 16]) {
+      paint([hpFrame(bayU - 3.6, vLine), hpFrame(bayU + 3.6, vLine)], 0.4, 1.38, 0xd9d8c7);
+    }
     for (const v of [-12, -4, 4, 12]) {
-      paint([hpFrame(bayU - 3.6, v - 2.6), hpFrame(bayU + 3.6, v - 2.6)], 0.4, 1.38, 0xd9d8c7);
-      if (lotRng() < 0.55) spot(hpFrame(bayU, v), -0.44 + (bayU < 0 ? 0 : Math.PI));
+      // Align car +Z along local u-axis (parallel to the painted stall dividers!)
+      if (lotRng() < 0.55) spot(hpFrame(bayU, v), -0.44 + (bayU < 0 ? Math.PI / 2 : -Math.PI / 2));
     }
   }
-  sidewalk(
-    [
-      [6, -348],
-      [-4, -318],
-    ],
-    6.5,
-  );
+  const sanbornDoor = frame(4, -408, 0.51)(4, 57);
+  sidewalk([sanbornDoor, [-8, -304]], 6.5);
   pad(rectangle(frame(-64, -372, 0.51), 22, 18), 0xe2dcd0, 1.08);
   pad(rectangle(frame(46, -472, 0.51), 58, 22), 0xdad4c6, 1.02);
 
@@ -650,7 +723,9 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
       [124, -124],
       [124, -108],
     ],
-    8.4,
+    8.2,
+    0.72,
+    0x717982,
   );
   for (let i = 0; i <= 5; i++) {
     const u = (i - 2.5) * 8.4;
@@ -662,7 +737,8 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
   const entFrame = frame(874, 9, -0.34);
   const entEastCenter = entFrame(82, 4);
   const entEastFrame = frame(entEastCenter[0], entEastCenter[1], -0.34);
-  pad(rectangle(entEastFrame, 34, 114), 0x5a626c, 1.06);
+  const entEastPadCenter = entFrame(84, 4);
+  pad(rectangle(frame(entEastPadCenter[0], entEastPadCenter[1], -0.34), 38, 114), 0x5a626c, 1.06);
   pad(rectangle(entEastFrame, 5.5, 92), 0xd2be9b, 1.22);
   avoidBoxes.push(bounds(rectangle(entEastFrame, 38, 118)));
   for (const side of [-1, 1]) {
@@ -699,6 +775,206 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
   connectToRoad(entFrame(-82, 74), 7.6);
   campusRoad([entFrame(104, 4), entFrame(92, 4)], 8.4);
   campusRoad([entFrame(0, -112), entFrame(0, -102)], 8.4);
+
+  // Piñon Valley Park (z19 satellite-accurate neighborhood park beside Piñon Valley Trailhead)
+  const pvLawnPoly: Point[] = [
+    [-1168, 506],
+    [-1158, 472],
+    [-1142, 442],
+    [-1118, 418],
+    [-1093, 394],
+    [-1081, 383],
+    [-1062, 418],
+    [-1034, 452],
+    [-1010, 484],
+    [-998, 526],
+    [-997, 576],
+    [-986, 602],
+    [-954, 628],
+    [-998, 664],
+    [-1042, 622],
+    [-1082, 584],
+    [-1116, 552],
+    [-1154, 522],
+  ];
+  pad(pvLawnPoly, 0x6b9e45, 0.54);
+  avoidBoxes.push({ minX: -1158, maxX: -990, minZ: 416, maxZ: 636 });
+
+  // Concrete storm drainage greenway along the east/NE flank of Piñon Valley Park
+  const pvChannelPts: Point[] = [
+    [-1079, 382],
+    [-1056, 424],
+    [-1032, 448],
+    [-1010, 472],
+    [-996, 500],
+    [-992, 535],
+    [-992, 576],
+    [-982, 604],
+    [-954, 628],
+  ];
+  // Keep channel cleanly above park lawn (0.54) and strictly beneath residential streets (0.60+) like real box culverts!
+  surface.strip(sampler, drape(pvChannelPts, sampler, 6, 0.56), 10.5, 0.56, 0xd8d1c2);
+  surface.strip(sampler, drape(pvChannelPts, sampler, 6, 0.585), 3.2, 0.585, 0xbdb6aa);
+
+  // NW Baseball / Softball Diamond (home plate at -1122, 456; outfield opening SE)
+  const pvInfieldPoly: Point[] = [
+    [-1124, 452],
+    [-1100, 451],
+    [-1090, 462],
+    [-1090, 478],
+    [-1102, 488],
+    [-1117, 487],
+    [-1125, 474],
+    [-1125, 458],
+  ];
+  pad(pvInfieldPoly, 0xd4b387, 0.86);
+  paint(
+    [
+      [-1121, 456],
+      [-1120, 486],
+    ],
+    0.45,
+    1.12,
+    0xfaf6ec,
+  );
+  paint(
+    [
+      [-1121, 456],
+      [-1092, 456],
+    ],
+    0.45,
+    1.12,
+    0xfaf6ec,
+  );
+  const pvBases: Point[] = [
+    [-1121, 456],
+    [-1120, 474],
+    [-1103, 474],
+    [-1103, 456],
+    [-1112, 465],
+  ];
+  for (const [bx, bz] of pvBases) {
+    pad(rectangle(frame(bx, bz, 0), 1.4, 1.4), 0xffffff, 1.15);
+  }
+
+  // Sand Volleyball Court (-1019, 535)
+  const pvVolleyFrame = frame(-1019, 535, 0.56);
+  pad(rectangle(pvVolleyFrame, 18, 10), 0xdcc59b, 0.9);
+
+  // Concrete Basketball Court (-1035, 565, long axis NNE-SSW)
+  const pvBballFrame = frame(-1035, 565, 0.333);
+  pad(rectangle(pvBballFrame, 16.5, 28), 0xdbd7cd, 0.92);
+  const bballBorder: Point[] = [pvBballFrame(-7.2, -12.6), pvBballFrame(7.2, -12.6), pvBballFrame(7.2, 12.6), pvBballFrame(-7.2, 12.6), pvBballFrame(-7.2, -12.6)];
+  paint(bballBorder, 0.36, 1.18, 0xffffff);
+  paint([pvBballFrame(-7.2, 0), pvBballFrame(7.2, 0)], 0.36, 1.18, 0xffffff);
+  const jumpCircle: Point[] = [];
+  for (let i = 0; i <= 16; i++) {
+    const a = (i / 16) * Math.PI * 2;
+    jumpCircle.push(pvBballFrame(Math.cos(a) * 2.5, Math.sin(a) * 2.5));
+  }
+  paint(jumpCircle, 0.32, 1.18, 0xffffff);
+  for (const endSign of [-1, 1]) {
+    paint([pvBballFrame(-2.4, endSign * 12.6), pvBballFrame(-2.4, endSign * 7.8), pvBballFrame(2.4, endSign * 7.8), pvBballFrame(2.4, endSign * 12.6)], 0.32, 1.18, 0xffffff);
+  }
+
+  // Playground Woodchip Mulch Pad (-1011, 616)
+  const pvPlayPoly: Point[] = [];
+  for (let i = 0; i < 14; i++) {
+    const a = (i / 14) * Math.PI * 2;
+    const rx = 12.5 + 1.4 * Math.sin(a * 2);
+    const rz = 9.5 + 1.0 * Math.cos(a * 3);
+    pvPlayPoly.push([-1011 + Math.cos(a) * rx, 616 + Math.sin(a) * rz]);
+  }
+  pad(pvPlayPoly, 0xcba97a, 0.9);
+
+  // Main Pavilion Concrete Plaza (-1013, 593) & Small West Shelter Pad (-1151, 490)
+  const pvPavPoly: Point[] = [];
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + Math.PI / 8;
+    pvPavPoly.push([-1013 + Math.cos(a) * 6.4, 593 + Math.sin(a) * 6.4]);
+  }
+  pad(pvPavPoly, 0xdcd7cb, 0.98);
+  pad(rectangle(frame(-1151, 490, -0.4), 6.2, 5.2), 0xdcd7cb, 0.96);
+
+  // Iconic Concrete Perimeter Walking Loop & Satellite Connectors
+  const pvLoopPts: Point[] = [
+    [-1088, 426],
+    [-1068, 430],
+    [-1046, 446],
+    [-1026, 474],
+    [-1012, 508],
+    [-1006, 544],
+    [-1007, 566],
+    [-1015, 582],
+    [-1028, 590],
+    [-1046, 588],
+    [-1064, 578],
+    [-1088, 568],
+    [-1110, 550],
+    [-1128, 526],
+    [-1142, 498],
+    [-1146, 476],
+    [-1138, 452],
+    [-1120, 434],
+    [-1098, 426],
+    [-1088, 426],
+  ];
+  sidewalk(pvLoopPts, 2.6);
+  sidewalk(
+    [
+      [-1142, 498],
+      [-1169.8, 507.58],
+    ],
+    2.5,
+  );
+  sidewalk(
+    [
+      [-1145, 488],
+      [-1147.8, 491.0],
+    ],
+    2.2,
+  );
+  // North corner sidewalk aligned directly with North Douglas Canal trail (-1096.5, 389) across the street + real crosswalk!
+  sidewalk(
+    [
+      [-1088, 426],
+      [-1086, 403],
+      [-1091.5, 394.0],
+    ],
+    2.8,
+  );
+  const northCwFrame = frame(-1092.3, 393.1, -Math.PI / 4);
+  for (let i = -2; i <= 2; i++) {
+    paint([northCwFrame(i * 1.45, -3.4), northCwFrame(i * 1.45, 3.4)], 0.65, 1.24, 0xfaf7ef);
+  }
+  sidewalk(
+    [
+      [-1015, 582],
+      [-1015.5, 587.4],
+    ],
+    2.5,
+  );
+  sidewalk(
+    [
+      [-1007.8, 597.5],
+      [-994, 612],
+      [-967.85, 634.55],
+    ],
+    2.5,
+  );
+  sidewalk(
+    [
+      [-1038, 590],
+      [-1032, 616],
+      [-1012, 646],
+    ],
+    2.5,
+  );
+  // Crosswalk stripes across Piñon Valley Rd at south park entrance (-1014, 648)
+  const cwFrame = frame(-1014, 648, -0.78);
+  for (let i = -2; i <= 2; i++) {
+    paint([cwFrame(i * 1.6, -3.2), cwFrame(i * 1.6, 3.2)], 0.72, 1.24, 0xfaf7ef);
+  }
 
   const drops: Array<{ object: THREE.Group; y: number; start: number }> = [];
   function footprintMaxY(x: number, z: number, w: number, d: number, angle: number): number {
@@ -852,6 +1128,17 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
   ];
   bermSkirt(tennisTopRing, tennisBaseRing, tennisLevelY, 0x679141);
   flatPad(tennisTopRing, 0xd4cfc2, tennisLevelY);
+  // Graded concrete walkway ramping smoothly from the Eagleview school sidewalk up onto the raised tennis deck
+  {
+    const rampCol = new THREE.Color(0xe4dfd1);
+    const rLowY = sampler.getHeight(-406, -666) + 1.22;
+    const rHighY = tennisLevelY + 0.08;
+    const i0 = pushFlatV(-416.2, rHighY, -668.2, rampCol);
+    const i1 = pushFlatV(-416.2, rHighY, -663.8, rampCol);
+    const i2 = pushFlatV(-406.0, rLowY, -668.2, rampCol);
+    const i3 = pushFlatV(-406.0, rLowY, -663.8, rampCol);
+    flatIndices.push(i0, i2, i1, i1, i2, i3);
+  }
   const courts = fields.filter((f) => f.sport === 'tennis');
   for (let i = 0; i < 2; i++) {
     const at = frame(-444.8 + i * 16.5, -662.9, 0);
@@ -908,10 +1195,13 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
   block(evSeWing, 0xeceff2, 26, 2, 18, 30, 15, -14);
   wing(-354, -634, 68, 38, 15, 0xc6b694, 0.4, 0.43);
   wing(-316, -619, 24, 28, 12, 0xcab998, 0.4, 0.45);
+  // Elevated enclosed skybridge spanning cleanly ABOVE the campus road (with piers outside the roadway!)
   const skybridge = assembly(-312, -660, -1.16, 0.47, footprintMaxY(-312, -660, 46, 9, -1.16));
-  block(skybridge, 0x4b5f72, 46, 20, 9, 0, 0, 0);
-  block(skybridge, 0x3b444d, 48, 1.8, 10.5, 0, 10.4, 0);
-  const shed = assembly(-476, -722, 0, 0.48);
+  block(skybridge, 0x4b5f72, 46, 5.2, 9, 0, 11.4, 0);
+  block(skybridge, 0x3b444d, 48, 1.6, 10.2, 0, 14.5, 0);
+  block(skybridge, 0xc9c3b6, 3.2, 11.5, 7.6, -16.5, 3.6, 0);
+  block(skybridge, 0xc9c3b6, 3.2, 11.5, 7.6, 16.5, 3.6, 0);
+  const shed = assembly(-476, -710, 0, 0.48);
   block(shed, 0x9b7e5e, 10, 6, 12, 0, 3, 0);
   block(shed, 0x6b4b34, 11.5, 1.4, 13.5, 0, 6.2, 0);
   const ringCenters: Point[] = [
@@ -1034,7 +1324,7 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
       [
         [-765, -905],
         [-752, -903],
-        [-742, -896],
+        [-739.55, -898.33],
       ],
       sampler,
       5,
@@ -1215,11 +1505,147 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
   block(shopping, 0x3b4f62, 1.2, 3.8, 56, 44, 6.2, 0);
   block(shopping, 0xc4603d, 6, 2.0, 58, 46, 9.6, 0);
 
+  // Piñon Valley Park 3D features: backstop, volleyball net, basketball hoops, red-roofed pavilions, playground, & satellite shade trees
+  const pvBackstop = assembly(-1123.5, 454, -Math.PI / 4, 0.56);
+  for (const bx of [-4.5, -2.2, 0, 2.2, 4.5]) {
+    const bz = Math.abs(bx) * 0.25;
+    block(pvBackstop, 0x5d6770, 0.35, 5.2, 0.35, bx, 2.6, bz);
+  }
+  block(pvBackstop, 0x79848e, 9.4, 0.3, 0.35, 0, 5.1, 0.4);
+  block(pvBackstop, 0x8e99a3, 9.2, 0.25, 1.8, 0, 5.3, 1.1);
+
+  const pvVolleyNet = assembly(-1019, 535, 0.56, 0.58);
+  block(pvVolleyNet, 0x3d464f, 0.35, 3.4, 0.35, 0, 1.7, -4.6);
+  block(pvVolleyNet, 0x3d464f, 0.35, 3.4, 0.35, 0, 1.7, 4.6);
+  block(pvVolleyNet, 0xf2f0e8, 0.18, 1.1, 9.0, 0, 2.55, 0);
+
+  for (const endSign of [-1, 1]) {
+    const [hx, hz] = pvBballFrame(0, endSign * 13.0);
+    const hoop = assembly(hx, hz, 0.333 + (endSign > 0 ? Math.PI : 0), 0.58);
+    block(hoop, 0x3a434c, 0.42, 4.8, 0.42, 0, 2.4, -0.6);
+    block(hoop, 0x3a434c, 0.32, 0.32, 1.2, 0, 4.6, 0.0);
+    block(hoop, 0xf8fafc, 2.2, 1.45, 0.2, 0, 4.5, 0.65);
+    block(hoop, 0xe8642c, 0.72, 0.16, 0.72, 0, 3.95, 1.1);
+  }
+
+  // Main Red-Roofed Hexagonal Picnic Pavilion (-1013, 593)
+  const pvPavilion = assembly(-1013, 593, 0.2, 0.55);
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    block(pvPavilion, 0x6b4c35, 0.48, 3.8, 0.48, Math.cos(a) * 4.4, 1.9, Math.sin(a) * 4.4);
+  }
+  const pavRoof = new THREE.Mesh(new THREE.ConeGeometry(6.6, 2.9, 6), getMat(0xc45e45, 0.72));
+  pavRoof.position.set(0, 5.15, 0);
+  pavRoof.castShadow = pavRoof.receiveShadow = true;
+  pvPavilion.add(pavRoof);
+  // Picnic tables inside pavilion
+  for (const tz of [-1.5, 1.5]) {
+    block(pvPavilion, 0x8f613d, 3.2, 0.25, 1.2, 0, 1.15, tz);
+    block(pvPavilion, 0x6e4a2e, 2.6, 0.9, 0.3, 0, 0.55, tz);
+  }
+
+  // Small West Picnic Shelter (-1151, 490)
+  const pvWestShelter = assembly(-1151, 490, -0.4, 0.56);
+  for (const sx of [-2.1, 2.1]) {
+    for (const sz of [-1.7, 1.7]) {
+      block(pvWestShelter, 0x6b4c35, 0.38, 3.1, 0.38, sx, 1.55, sz);
+    }
+  }
+  const westRoof = new THREE.Mesh(new THREE.ConeGeometry(3.8, 1.9, 4).rotateY(Math.PI / 4), getMat(0xc45e45, 0.72));
+  westRoof.position.set(0, 3.95, 0);
+  westRoof.castShadow = westRoof.receiveShadow = true;
+  pvWestShelter.add(westRoof);
+
+  // Playground Equipment (-1011, 616): colorful climbing structure + slide + A-frame swing set
+  const pvPlay = assembly(-1014, 613, 0.4, 0.6);
+  for (const px of [-2.4, 2.4]) {
+    for (const pz of [-2.2, 2.2]) {
+      block(pvPlay, 0x7c5534, 0.42, 4.6, 0.42, px, 2.3, pz);
+    }
+  }
+  block(pvPlay, 0xd4a45a, 5.2, 0.35, 4.8, 0, 2.2, 0);
+  const playCanopy = new THREE.Mesh(new THREE.ConeGeometry(4.2, 1.8, 4).rotateY(Math.PI / 4), getMat(0x2e7ec9, 0.65));
+  playCanopy.position.set(0, 5.4, 0);
+  playCanopy.castShadow = true;
+  pvPlay.add(playCanopy);
+  const slide = new THREE.Mesh(cube, getMat(0xd9483b, 0.55));
+  slide.scale.set(1.2, 0.28, 4.6);
+  slide.position.set(0, 1.2, 4.1);
+  slide.rotation.x = 0.52;
+  slide.castShadow = true;
+  pvPlay.add(slide);
+
+  const pvSwings = assembly(-1004, 621, -0.35, 0.61);
+  block(pvSwings, 0x3b6e8c, 0.3, 4.2, 0.3, -3.2, 2.1, -0.9);
+  block(pvSwings, 0x3b6e8c, 0.3, 4.2, 0.3, -3.2, 2.1, 0.9);
+  block(pvSwings, 0x3b6e8c, 0.3, 4.2, 0.3, 3.2, 2.1, -0.9);
+  block(pvSwings, 0x3b6e8c, 0.3, 4.2, 0.3, 3.2, 2.1, 0.9);
+  block(pvSwings, 0xe8b631, 6.8, 0.32, 0.32, 0, 4.1, 0);
+  for (const sx of [-1.2, 1.2]) {
+    block(pvSwings, 0x2a2f36, 0.9, 0.16, 0.5, sx, 1.1, 0);
+  }
+
+  // Real satellite-matched broadleaf deciduous shade trees around Piñon Valley Park perimeter, courts, & playground
+  const pvShadeTrees: Array<[number, number, number]> = [
+    [-1044, 542, 1.15],
+    [-1053, 552, 1.0],
+    [-1058, 566, 0.95],
+    [-1032, 542, 0.92],
+    [-1018, 552, 1.05],
+    [-1018, 566, 0.98],
+    [-1003, 556, 1.1],
+    [-1002, 536, 0.9],
+    [-1145, 518, 1.15],
+    [-1134, 530, 1.05],
+    [-1118, 544, 1.1],
+    [-1100, 553, 1.0],
+    [-1085, 574, 1.12],
+    [-1062, 592, 1.05],
+    [-1042, 612, 1.08],
+    [-1028, 626, 1.0],
+    [-1041, 598, 1.1],
+    [-1025, 614, 0.95],
+    [-995, 628, 1.05],
+    [-986, 616, 0.95],
+    [-1120, 429, 1.1],
+    [-1070, 418, 1.05],
+    [-1040, 450, 1.12],
+    [-1010, 490, 1.0],
+    [-1004, 514, 0.96],
+  ];
+  const shadeTrunkGeo = new THREE.CylinderGeometry(0.45, 0.68, 5.2, 6);
+  const shadeCrownGeo = new THREE.IcosahedronGeometry(1, 0);
+  const shadeColors = [0x4f8236, 0x5d923d, 0x447431];
+  for (let i = 0; i < pvShadeTrees.length; i++) {
+    const [tx, tz, sc] = pvShadeTrees[i];
+    const tree = assembly(tx, tz, i * 1.1, 0.56 + (i % 7) * 0.02);
+    const trunk = new THREE.Mesh(shadeTrunkGeo, getMat(0x6c4c34, 0.85));
+    trunk.scale.setScalar(sc);
+    trunk.position.set(0, 2.5 * sc, 0);
+    trunk.castShadow = true;
+    tree.add(trunk);
+    const cMat = getMat(shadeColors[i % shadeColors.length], 0.78);
+    for (const [ox, oy, oz, rx, ry, rz] of [
+      [0, 7.0, 0, 4.0, 3.6, 3.8],
+      [-2.1, 5.8, 1.2, 2.8, 2.5, 2.7],
+      [2.0, 6.0, -1.1, 2.9, 2.6, 2.6],
+    ]) {
+      const puff = new THREE.Mesh(shadeCrownGeo, cMat);
+      puff.scale.set(rx * sc, ry * sc, rz * sc);
+      puff.position.set(ox * sc, oy * sc, oz * sc);
+      puff.castShadow = puff.receiveShadow = true;
+      tree.add(puff);
+    }
+  }
+
   const pavementMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     flatShading: true,
     side: THREE.DoubleSide,
     transparent: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -0.5,
+    polygonOffsetUnits: -0.5,
   });
   const pavement = new THREE.Mesh(surface.geometry(), pavementMat);
   pavement.receiveShadow = true;
@@ -1255,6 +1681,45 @@ export function buildLandmarks(osm: OsmFeaturesData, trailheads: TrailheadInfo[]
       start: 0.42 + 0.25 * Math.min(1, Math.hypot(b.cx, b.cz) / 3000) + rng() * 0.03,
       drop: 110 + 80 * rng(),
     });
+  }
+
+  // Prevent neighboring dense townhomes/houses from intersecting walls or +1.5m roof eaves!
+  const houseCells = new Map<number, number[]>();
+  for (let i = 0; i < houses.length; i++) {
+    const h = houses[i];
+    const key = Math.floor(h.x / 24) * 65536 + Math.floor(h.z / 24);
+    let bucket = houseCells.get(key);
+    if (!bucket) {
+      bucket = [];
+      houseCells.set(key, bucket);
+    }
+    bucket.push(i);
+  }
+  for (let i = 0; i < houses.length; i++) {
+    const a = houses[i];
+    const cx = Math.floor(a.x / 24);
+    const cz = Math.floor(a.z / 24);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const bucket = houseCells.get((cx + dx) * 65536 + (cz + dz));
+        if (!bucket) continue;
+        for (const j of bucket) {
+          if (j <= i) continue;
+          const b = houses[j];
+          const dist = Math.hypot(b.x - a.x, b.z - a.z);
+          // Conservative bounding circle including 1.5m roof overhang (+0.9m eave gap)
+          const rA = Math.hypot(a.w + 1.5, a.d + 1.5) * 0.46;
+          const rB = Math.hypot(b.w + 1.5, b.d + 1.5) * 0.46;
+          if (dist > 1 && dist < rA + rB + 0.9) {
+            const shrink = Math.max(0.62, (dist - 0.9) / Math.max(1, rA + rB));
+            a.w = Math.max(6.2, a.w * shrink);
+            a.d = Math.max(5.5, a.d * shrink);
+            b.w = Math.max(6.2, b.w * shrink);
+            b.d = Math.max(5.5, b.d * shrink);
+          }
+        }
+      }
+    }
   }
 
   const hip = new THREE.BufferGeometry();

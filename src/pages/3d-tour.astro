@@ -8,11 +8,12 @@ const ORIGIN_LON = -104.8475;
 const METERS_PER_DEG_LAT = 111132.92;
 const METERS_PER_DEG_LON = 111319.49 * Math.cos((ORIGIN_LAT * Math.PI) / 180);
 
-// Exact satellite-verified parking-lot / connector world anchors for trailheads whose street GPS sits off-lot
+// Exact satellite-verified parking-lot / connector world anchors (placed on unoccupied apron/verge beside lots so pins never land on parked cars!)
 const EXACT_ANCHORS = new Map<number, [number, number]>([
-  [1, [-826, -944]], // Vindicator Trailhead lot
-  [2, [938, 211]],   // South Rockrimmon Trailhead lot
-  [5, [-170, 642]],  // Popes Valley street entrance
+  [1, [-822, -945]], // Vindicator Trailhead central lot island
+  [2, [958, 229]], // South Rockrimmon Trailhead SE concrete apron (clear of cars)
+  [3, [1788, 921]], // Tech Center Trailhead west-side dirt pullout (clear of trail & boundary)
+  [5, [-170, 642]], // Popes Valley street entrance
 ]);
 
 const trailheadEntries = await getSortedTrailheads();
@@ -80,10 +81,10 @@ const serializedTrailheads = JSON.stringify(trailheads).replaceAll('<', '\\u003c
       </header>
 
       <aside id="trail-legend" class="trail-legend" aria-label="Trail difficulty legend">
+        <span><i style="background:#bda46d"></i>Access</span>
         <span><i style="background:#3ca25f"></i>Easy</span>
         <span><i style="background:#2f80cb"></i>Intermediate</span>
         <span><i style="background:#d64935"></i>Difficult</span>
-        <span><i style="background:#bda46d"></i>Access</span>
       </aside>
 
       <button

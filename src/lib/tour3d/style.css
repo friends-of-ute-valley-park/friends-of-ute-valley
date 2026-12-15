@@ -554,10 +554,17 @@ body,
   cursor: pointer;
 }
 
-.icon-btn:hover {
+.icon-btn:hover:not(:disabled) {
   background: var(--tour-accent);
   border-color: var(--tour-accent);
   color: #fff;
+}
+
+.icon-btn:disabled {
+  opacity: 0.36;
+  cursor: not-allowed;
+  background: rgba(235, 232, 224, 0.72);
+  color: rgba(34, 38, 41, 0.45);
 }
 
 .controls-hint {

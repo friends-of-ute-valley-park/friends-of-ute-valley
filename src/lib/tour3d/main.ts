@@ -223,16 +223,13 @@ export async function bootTour3D(): Promise<void> {
     // Widen vertical FOV on narrow portrait phones so trailheads & parking lots fit horizontally with room to spare
     camera.fov = aspect < 1 ? THREE.MathUtils.clamp(42 + (1 - aspect) * 32, 42, 60) : 42;
 
-    // Shift frustum optical center cleanly into the unobstructed safe zone between .hud-top and .hud-bottom on mobile!
-    if (aspect < 0.85) {
-      const topInset = hudTopEl ? hudTopEl.getBoundingClientRect().bottom : 64;
-      const bottomInset = hudBottomEl ? Math.max(0, h - hudBottomEl.getBoundingClientRect().top) : 120;
-      const yShift = Math.round((bottomInset - topInset) * 0.72);
-      if (Math.abs(yShift) >= 4) {
-        camera.setViewOffset(w, h, 0, yShift, w, h);
-      } else {
-        camera.clearViewOffset();
-      }
+    // Shift frustum optical center cleanly into the unobstructed safe zone between .hud-top and .hud-bottom on both mobile and desktop!
+    const topInset = hudTopEl ? hudTopEl.getBoundingClientRect().bottom : 64;
+    const bottomInset = hudBottomEl ? Math.max(0, h - hudBottomEl.getBoundingClientRect().top) : 120;
+    const shiftFactor = aspect < 0.85 ? 0.72 : 0.44;
+    const yShift = Math.round((bottomInset - topInset) * shiftFactor);
+    if (Math.abs(yShift) >= 4) {
+      camera.setViewOffset(w, h, 0, yShift, w, h);
     } else {
       camera.clearViewOffset();
     }
@@ -290,7 +287,7 @@ export async function bootTour3D(): Promise<void> {
 
   // Stage 2: Build trails & markers
   const tTrails0 = performance.now();
-  const trails = buildTrails(trailsData, trailheads, surfaceSampler);
+  const trails = buildTrails(trailsData, trailheads, surfaceSampler, world.osm.roads);
   scene.add(trails.group);
   const trailPaths = trails.getTrailPaths3D();
   bench.trailsMs = Math.round((performance.now() - tTrails0) * 10) / 10;
@@ -307,12 +304,12 @@ export async function bootTour3D(): Promise<void> {
 
   // Stage 4: Build satellite-matched pines, scrub oak, boulders, parked cars & living world
   const tProps0 = performance.now();
-  const props = buildProps(surfaceSampler, trailPaths, landmarks.parkingSpots, landmarks.avoidBoxes, world.osm.roads);
+  const props = buildProps(surfaceSampler, trailPaths, landmarks.parkingSpots, landmarks.avoidBoxes, world.osm.roads, world.osm.buildings);
   scene.add(props.group);
   bench.propsMs = Math.round((performance.now() - tProps0) * 10) / 10;
 
   const tLiving0 = performance.now();
-  const living = buildLivingWorld(surfaceSampler, trailPaths, landmarks.roadPaths);
+  const living = buildLivingWorld(surfaceSampler, trailPaths, landmarks.roadPaths, props.propObstacles);
   scene.add(living.group);
   bench.livingMs = Math.round((performance.now() - tLiving0) * 10) / 10;
 
@@ -561,17 +558,18 @@ export async function bootTour3D(): Promise<void> {
       }
     }
 
+    const tourReady = !wireframeOnly && buildProgress >= 0.96;
+    tourRig.update(dt, tourReady);
+    trails.syncCamera(camera);
+
     for (const layer of allLayers) {
       layer.updateLive?.(dt, elapsed, wireframeOnly ? 0 : buildProgress);
     }
 
-    const tourReady = !wireframeOnly && buildProgress >= 0.96;
-    tourRig.update(dt, tourReady);
-
     const phaseLabel = buildProgress < 0.1 ? 'Loading blueprint' : buildProgress < 0.45 ? 'Shaping valley' : 'Building world';
 
     hud.setLoadingState(phaseLabel, buildProgress);
-    hud.setTourState(tourRig.getProgress(), tourRig.isPlaying(), tourRig.getMode(), tourRig.getAzimuthDeg());
+    hud.setTourState(tourRig.getProgress(), tourRig.isPlaying(), tourRig.getMode(), tourRig.getAzimuthDeg(), tourRig.getZoomLimits());
 
     renderer.render(scene, camera);
   }

@@ -1,4 +1,4 @@
-import type { CameraMode, TourLandmarkStop } from './tourRig';
+import type { CameraMode, TourLandmarkStop, ZoomLimits } from './tourRig';
 import type { MarkerInfo } from './trails';
 
 export interface HudCallbacks {
@@ -15,7 +15,7 @@ export interface HudCallbacks {
 
 export interface HudController {
   setLoadingState(phaseLabel: string, buildProgress: number): void;
-  setTourState(progress: number, playing: boolean, mode: CameraMode, azimuthDeg: number): void;
+  setTourState(progress: number, playing: boolean, mode: CameraMode, azimuthDeg: number, zoomLimits: ZoomLimits): void;
   showMarkerInfo(info: MarkerInfo | null): void;
 }
 
@@ -160,7 +160,7 @@ export function createHud(stops: TourLandmarkStop[], callbacks: HudCallbacks): H
         statusEl.textContent = `${phaseLabel} · ${Math.round(buildProgress * 100)}%`;
       }
     },
-    setTourState(progress: number, playing: boolean, mode: CameraMode, azimuthDeg: number) {
+    setTourState(progress: number, playing: boolean, mode: CameraMode, azimuthDeg: number, zoomLimits: ZoomLimits) {
       if (!isScrubbing) {
         scrubber.value = String(Math.round(progress * 1000));
       }
@@ -168,6 +168,8 @@ export function createHud(stops: TourLandmarkStop[], callbacks: HudCallbacks): H
       if (mode === 'free') {
         compassDial.style.transform = `rotate(${azimuthDeg.toFixed(1)}deg)`;
       }
+      zoomInBtn.disabled = !zoomLimits.canZoomIn;
+      zoomOutBtn.disabled = !zoomLimits.canZoomOut;
       playBtn.textContent = mode === 'free' ? 'Resume Tour' : playing ? 'Pause' : 'Play';
       playBtn.classList.toggle('is-active', mode === 'tour' && playing);
 
