@@ -13,7 +13,8 @@ const props = defineProps<{ page: string; immersive?: boolean }>();
 
 const menuOpen = shallowRef(false);
 const lntOpen = shallowRef(false);
-const scrolledPastTop = shallowRef(typeof window !== 'undefined' && window.scrollY > 16);
+// Match the server markup until onMounted reads the restored scroll position.
+const scrolledPastTop = shallowRef(false);
 const navContainerRef = useTemplateRef<HTMLElement>('navContainerRef');
 const lntDropdown = useTemplateRef<HTMLElement>('lntDropdown');
 const toggleButtonRef = useTemplateRef<HTMLButtonElement>('toggleButtonRef');
