@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { decodePackedWorld } from './binaryLoader';
-import { createHud, type LocateButtonState } from './hud';
+import { createHud, type CurrentTrailDisplay, type LocateButtonState } from './hud';
 import { buildLandmarks } from './landmarks';
 import { buildLivingWorld } from './living';
-import { PARK_BUFFER_M, browserLocationSource, createLocateController, isWithinParkArea, parseFakeGps, type LocateFix } from './locate';
+import { ACCURACY_OUTLINE_M, PARK_BUFFER_M, browserLocationSource, createLocateController, isWithinParkArea, parseFakeGps, type LocateFix } from './locate';
 import { createTerrainSampler } from './projection';
 import { buildProps } from './props';
 import { buildTerrain } from './terrain';
@@ -11,6 +11,7 @@ import { createTourRig, type CameraMode, type CameraSnapshot } from './tourRig';
 import { buildTrails, type MarkerInfo } from './trails';
 import type { TrailFeatureCollection, TrailheadInfo, WorldLayerHandle } from './types';
 import { createUserMarker } from './userMarker';
+import { createTrailMatcher } from './currentTrail';
 
 export interface TourBenchMetrics {
   fetchMs: number;
@@ -375,6 +376,15 @@ export async function bootTour3D(): Promise<void> {
   const fakeGps = parseFakeGps(new URLSearchParams(window.location.search).get('fakeGps'));
   const realGps = 'geolocation' in navigator && window.isSecureContext ? browserLocationSource(navigator.geolocation) : null;
   let lastFix: LocateFix | null = null;
+  const trailMatcher = createTrailMatcher(trailPaths);
+  let currentTrailKey = '';
+  // Only touch the readout when it changes, so its live region announces each new trail once.
+  function showCurrentTrail(display: CurrentTrailDisplay | null): void {
+    const key = display ? (display.kind === 'on' ? `on:${display.name}` : display.kind) : '';
+    if (key === currentTrailKey) return;
+    currentTrailKey = key;
+    hud.setCurrentTrail(display);
+  }
   let locateButtonState: LocateButtonState = 'idle';
 
   const locator = createLocateController({
@@ -387,6 +397,8 @@ export async function bootTour3D(): Promise<void> {
     onStatus: (status) => {
       if (status === 'idle') {
         lastFix = null;
+        trailMatcher.reset();
+        showCurrentTrail(null);
         userMarker.hide();
         tourRig.clearFollowTarget();
       }
@@ -395,6 +407,12 @@ export async function bootTour3D(): Promise<void> {
       const first = lastFix === null;
       lastFix = fix;
       userMarker.setFix(fix);
+      if (fix.accuracy > ACCURACY_OUTLINE_M) {
+        showCurrentTrail({ kind: 'approximate' });
+      } else {
+        const trail = trailMatcher.match(fix.x, fix.z, fix.accuracy);
+        showCurrentTrail(trail ? { kind: 'on', name: trail.name, difficulty: trail.difficulty } : { kind: 'off' });
+      }
       if (first) {
         pausedByMarker = false;
         tourRig.flyToPoint(fix.x, fix.z);

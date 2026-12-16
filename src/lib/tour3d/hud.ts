@@ -17,12 +17,27 @@ export interface HudCallbacks {
 /** idle: off · locating: waiting for a fix · following: on and centered · tracking: on, user has panned away. */
 export type LocateButtonState = 'idle' | 'locating' | 'following' | 'tracking';
 
+/** What the bottom readout says about the trail under the user's fix. */
+export type CurrentTrailDisplay = { kind: 'on'; name: string; difficulty: string } | { kind: 'off' } | { kind: 'approximate' };
+
+const TRAIL_LEVELS = new Map<string, { label: string; color: string }>([
+  ['easiest', { label: 'Easy', color: '#3ca25f' }],
+  ['easy', { label: 'Easy', color: '#3ca25f' }],
+  ['intermediate', { label: 'Intermediate', color: '#2f80cb' }],
+  ['difficult', { label: 'Difficult', color: '#d64935' }],
+  ['extreme', { label: 'Difficult', color: '#d64935' }],
+  ['proline', { label: 'Difficult', color: '#d64935' }],
+  ['access', { label: 'Access road', color: '#9e8855' }],
+]);
+
 export interface HudController {
   setLoadingState(phaseLabel: string, buildProgress: number): void;
   setTourState(progress: number, playing: boolean, mode: CameraMode, azimuthDeg: number, zoomLimits: ZoomLimits): void;
   showMarkerInfo(info: MarkerInfo | null): void;
   setLocateState(state: LocateButtonState): void;
   showLocateNotice(message: string | null, sticky?: boolean): void;
+  /** null hides the readout. */
+  setCurrentTrail(display: CurrentTrailDisplay | null): void;
 }
 
 function getRequiredElement(id: string): HTMLElement {
@@ -81,6 +96,8 @@ export function createHud(stops: TourLandmarkStop[], callbacks: HudCallbacks): H
   const locateToastText = getRequiredElement('locate-toast-text');
   const locateToastClose = getRequiredButton('locate-toast-close');
   const locateAnnouncer = getRequiredElement('locate-announcer');
+  const currentTrailEl = getRequiredElement('current-trail');
+  const currentTrailText = getRequiredElement('current-trail-text');
   let locateToastTimer = 0;
 
   let isScrubbing = false;
@@ -240,6 +257,35 @@ export function createHud(stops: TourLandmarkStop[], callbacks: HudCallbacks): H
           locateToast.hidden = true;
         }, 6500);
       }
+    },
+    setCurrentTrail(display: CurrentTrailDisplay | null) {
+      if (!display) {
+        currentTrailEl.hidden = true;
+        currentTrailText.replaceChildren();
+        return;
+      }
+      currentTrailEl.dataset.kind = display.kind;
+      currentTrailEl.style.removeProperty('--trail-color');
+      if (display.kind === 'on') {
+        const level = TRAIL_LEVELS.get(display.difficulty);
+        const name = document.createElement('span');
+        name.textContent = display.name;
+        const nodes: Array<HTMLElement | string> = [name];
+        if (level) {
+          currentTrailEl.style.setProperty('--trail-color', level.color);
+          const levelEl = document.createElement('span');
+          levelEl.className = 'current-trail-level';
+          levelEl.textContent = level.label;
+          nodes.push(' ', levelEl);
+        }
+        currentTrailText.replaceChildren(...nodes);
+        currentTrailEl.title = `You're on ${display.name}`;
+      } else {
+        const text = display.kind === 'off' ? 'Off trail' : 'Location approximate';
+        currentTrailText.textContent = text;
+        currentTrailEl.title = text;
+      }
+      currentTrailEl.hidden = false;
     },
     showMarkerInfo(info: MarkerInfo | null) {
       if (!info) {
