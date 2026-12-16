@@ -1,6 +1,8 @@
 ---
 import { getCollection, render } from "astro:content";
 import Layout from "@layouts/Layout.astro";
+import { buildBreadcrumbJsonLd } from "@/utils/seo";
+import { buildVolunteerSpotlightCardSpec } from "@/utils/socialCardCatalog";
 import { Picture } from "astro:assets";
 import type { CollectionEntry } from "astro:content";
 
@@ -21,11 +23,22 @@ interface Props {
 
 const { entry } = Astro.props;
 const { Content } = await render(entry);
+const socialCard = await buildVolunteerSpotlightCardSpec(entry);
+const spotlightJsonLd = [
+  buildBreadcrumbJsonLd([
+    { name: "Home", path: "/" },
+    { name: "Volunteer Spotlight", path: "/volunteerspotlight/" },
+    { name: entry.data.name, path: `/volunteerspotlight/${entry.id}/` },
+  ]),
+];
 ---
 
 <Layout
   title={`Volunteer Spotlight: ${entry.data.name}`}
   description={entry.data.intro}
+  ogType="article"
+  socialCard={socialCard}
+  jsonLd={spotlightJsonLd}
 >
   <div class="page spotlight-detail">
     <!-- Record Detail Hero -->

@@ -1,5 +1,8 @@
 ---
+import SeoHead from '@components/SeoHead.astro';
 import { getSortedTrailheads } from '@/utils/content';
+import { buildBreadcrumbJsonLd, buildWebApplicationJsonLd } from '@/utils/seo';
+import { buildSocialCardImageUrl, getStaticSocialCardSpec } from '@/utils/socialCardSpec';
 import type { TrailheadInfo } from '@/lib/tour3d/types';
 import '../lib/tour3d/style.css';
 
@@ -39,6 +42,22 @@ for (const entry of trailheadEntries) {
 }
 
 const serializedTrailheads = JSON.stringify(trailheads).replaceAll('<', '\\u003c');
+const tourDescription =
+  'Explore Ute Valley Park in an interactive 3D tour featuring real trails, trailheads, the stone arch, Pikes Peak vistas, and park landmarks.';
+const tourCard = getStaticSocialCardSpec('3d-tour');
+const tourJsonLd = [
+  buildWebApplicationJsonLd({
+    name: 'Ute Valley Park 3D Interactive Tour',
+    description: tourDescription,
+    path: '/3d-tour/',
+    imageUrl: buildSocialCardImageUrl(tourCard),
+    applicationCategory: 'MapsApplication',
+  }),
+  buildBreadcrumbJsonLd([
+    { name: 'Home', path: '/' },
+    { name: '3D Park Tour', path: '/3d-tour/' },
+  ]),
+];
 ---
 
 <!doctype html>
@@ -46,12 +65,11 @@ const serializedTrailheads = JSON.stringify(trailheads).replaceAll('<', '\\u003c
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <title>3D Park Tour | Friends of Ute Valley Park</title>
-    <meta
-      name="description"
-      content="Explore Ute Valley Park in an interactive 3D tour featuring real trails, trailheads, the stone arch, Pikes Peak vistas, and park landmarks."
-    />
+    <meta name="theme-color" content="#fafaf9" />
+    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+    <meta name="generator" content={Astro.generator} />
+    <link rel="sitemap" href="/sitemap-index.xml" />
+    <SeoHead title="3D Park Tour" description={tourDescription} socialCard={tourCard} jsonLd={tourJsonLd} />
     <link rel="preload" href="/data/tour3d-world.bin" as="fetch" crossorigin="anonymous" />
     <link rel="preload" href="/data/ute-valley-trails.geojson" as="fetch" crossorigin="anonymous" />
   </head>

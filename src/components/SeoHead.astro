@@ -1,0 +1,95 @@
+---
+import {
+  buildBreadcrumbJsonLd,
+  buildCanonicalUrl,
+  DEFAULT_DESCRIPTION,
+  formatDocumentTitle,
+  normalizeSeoText,
+  resolveSocialCardSlug,
+  serializeJsonLd,
+  SITE_LOCALE,
+  SITE_NAME,
+  truncateText,
+  type JsonLdNode,
+} from '@/utils/seo';
+import {
+  buildSocialCardImageUrl,
+  getStaticSocialCardSpec,
+  SOCIAL_CARD_HEIGHT,
+  SOCIAL_CARD_WIDTH,
+  type SocialCardSpec,
+} from '@/utils/socialCardSpec';
+
+export interface Props {
+  title: string;
+  description?: string;
+  ogType?: 'website' | 'article';
+  ogTitle?: string;
+  ogDescription?: string;
+  socialCard?: SocialCardSpec;
+  publishedTime?: string;
+  jsonLd?: readonly JsonLdNode[];
+  noindex?: boolean;
+  isHome?: boolean;
+}
+
+const {
+  title,
+  description = DEFAULT_DESCRIPTION,
+  ogType = 'website',
+  ogTitle,
+  ogDescription,
+  socialCard,
+  publishedTime,
+  jsonLd = [],
+  noindex = false,
+  isHome = false,
+} = Astro.props;
+
+const canonicalUrl = buildCanonicalUrl(Astro.url.pathname);
+const resolvedCard = socialCard ?? getStaticSocialCardSpec(resolveSocialCardSlug(Astro.url.pathname));
+const documentTitle = formatDocumentTitle(title, isHome);
+const metaDescription = truncateText(normalizeSeoText(description), 160);
+const resolvedOgTitle = normalizeSeoText(ogTitle ?? resolvedCard.ogTitle);
+const resolvedOgDescription = truncateText(normalizeSeoText(ogDescription ?? resolvedCard.ogDescription), 160);
+const imageUrl = buildSocialCardImageUrl(resolvedCard);
+const imageAlt = normalizeSeoText(resolvedCard.alt);
+const robotsContent = noindex ? 'noindex, follow' : 'index, follow, max-image-preview:large';
+const resolvedJsonLd: readonly JsonLdNode[] =
+  jsonLd.length > 0
+    ? jsonLd
+    : isHome
+      ? []
+      : [
+          buildBreadcrumbJsonLd([
+            { name: 'Home', path: '/' },
+            { name: title, path: Astro.url.pathname },
+          ]),
+        ];
+---
+
+<title>{documentTitle}</title>
+<meta name="description" content={metaDescription} />
+<meta name="robots" content={robotsContent} />
+<link rel="canonical" href={canonicalUrl} />
+
+<meta property="og:site_name" content={SITE_NAME} />
+<meta property="og:type" content={ogType} />
+<meta property="og:locale" content={SITE_LOCALE} />
+<meta property="og:title" content={resolvedOgTitle} />
+<meta property="og:description" content={resolvedOgDescription} />
+<meta property="og:url" content={canonicalUrl} />
+<meta property="og:image" content={imageUrl} />
+<meta property="og:image:type" content="image/jpeg" />
+<meta property="og:image:alt" content={imageAlt} />
+<meta property="og:image:width" content={String(SOCIAL_CARD_WIDTH)} />
+<meta property="og:image:height" content={String(SOCIAL_CARD_HEIGHT)} />
+{publishedTime && ogType === 'article' && <meta property="article:published_time" content={publishedTime} />}
+
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content={resolvedOgTitle} />
+<meta name="twitter:description" content={resolvedOgDescription} />
+<meta name="twitter:image" content={imageUrl} />
+<meta name="twitter:image:alt" content={imageAlt} />
+
+{resolvedJsonLd.length > 0 && <script is:inline type="application/ld+json" set:html={serializeJsonLd(resolvedJsonLd)} />}

@@ -33,6 +33,7 @@
     "@astrojs/vue": "^7.1.7",
     "@iconify/json": "^2.2.568",
     "@oxlint/plugins": "1.80.0",
+    "@resvg/resvg-js": "^2.6.2",
     "@types/three": "^0.187.0",
     "oxfmt": "^0.63.0",
     "oxlint": "^1.97.0",

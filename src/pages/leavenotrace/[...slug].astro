@@ -1,6 +1,8 @@
 ---
 import { getCollection, render } from "astro:content";
 import Layout from "../../layouts/Layout.astro";
+import { buildBreadcrumbJsonLd } from "@/utils/seo";
+import { buildLeaveNoTraceCardSpec } from "@/utils/socialCardCatalog";
 import { Picture } from "astro:assets";
 
 export async function getStaticPaths() {
@@ -13,9 +15,23 @@ export async function getStaticPaths() {
 
 const { entry } = Astro.props;
 const { Content } = await render(entry);
+const socialCard = await buildLeaveNoTraceCardSpec(entry);
+const lntJsonLd = [
+  buildBreadcrumbJsonLd([
+    { name: "Home", path: "/" },
+    { name: "Visit", path: "/visit/" },
+    { name: entry.data.title, path: `/leavenotrace/${entry.id}/` },
+  ]),
+];
 ---
 
-<Layout title={entry.data.title} description={entry.data.topText}>
+<Layout
+  title={entry.data.title}
+  description={entry.data.topText}
+  ogType="article"
+  socialCard={socialCard}
+  jsonLd={lntJsonLd}
+>
   <div class="page lnt-guide">
     <!-- Record Detail Hero -->
     <section class="subpage-hero" aria-labelledby="lnt-entry-title">

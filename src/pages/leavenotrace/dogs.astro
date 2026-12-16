@@ -1,6 +1,7 @@
 ---
 import { Picture } from "astro:assets";
 import Layout from "@layouts/Layout.astro";
+import { buildBreadcrumbJsonLd } from "@/utils/seo";
 
 import DogImage from "../../assets/images/dog.jpg";
 import FreyjaPup from "../../assets/images/dogs/freyja_pup.jpg";
@@ -95,11 +96,20 @@ const rules = [
     text: "Seasonal park hours and trailhead etiquette apply across all 550 acres.",
   },
 ];
+const dogsJsonLd = [
+  buildBreadcrumbJsonLd([
+    { name: "Home", path: "/" },
+    { name: "Visit", path: "/visit/" },
+    { name: "Dogs at Ute Valley Park", path: "/leavenotrace/dogs/" },
+  ]),
+];
 ---
 
 <Layout
   title="Dogs at Ute Valley Park"
   description="Dog rules for Ute Valley Park: leash requirements, safety guidance, and nearby off-leash dog parks in Colorado Springs."
+  ogType="article"
+  jsonLd={dogsJsonLd}
 >
   <div class="page dogs-page">
     <!-- Framed Split Editorial Hero -->

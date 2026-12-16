@@ -2,6 +2,9 @@
 import { getCollection, render } from "astro:content";
 import Layout from "../../layouts/Layout.astro";
 import { formatShortMonthDayYear } from "../../utils/date";
+import { buildBreadcrumbJsonLd, buildNewsArticleJsonLd } from "@/utils/seo";
+import { buildNewsCardSpec } from "@/utils/socialCardCatalog";
+import { buildSocialCardImageUrl } from "@/utils/socialCardSpec";
 import { Picture } from "astro:assets";
 
 export async function getStaticPaths() {
@@ -14,9 +17,32 @@ export async function getStaticPaths() {
 
 const { entry } = Astro.props;
 const { Content } = await render(entry);
+const socialCard = await buildNewsCardSpec(entry);
+const newsPath = `/news/${entry.id}/`;
+const newsJsonLd = [
+  buildNewsArticleJsonLd({
+    headline: entry.data.title,
+    description: entry.data.previewText,
+    path: newsPath,
+    publishedOn: entry.data.publishedOn,
+    imageUrl: buildSocialCardImageUrl(socialCard),
+  }),
+  buildBreadcrumbJsonLd([
+    { name: "Home", path: "/" },
+    { name: "News", path: "/news/" },
+    { name: entry.data.title, path: newsPath },
+  ]),
+];
 ---
 
-<Layout title={entry.data.title} description={entry.data.previewText}>
+<Layout
+  title={entry.data.title}
+  description={entry.data.previewText}
+  ogType="article"
+  socialCard={socialCard}
+  publishedTime={entry.data.publishedOn.toISOString()}
+  jsonLd={newsJsonLd}
+>
   <div class="page news-detail">
     <!-- Record Detail Hero -->
     <section class="subpage-hero subpage-hero--surface" aria-labelledby="news-entry-title">

@@ -1,6 +1,9 @@
 ---
 import { getCollection } from "astro:content";
 import Layout from "../../layouts/Layout.astro";
+import { buildBreadcrumbJsonLd, buildTrailheadJsonLd } from "@/utils/seo";
+import { buildTrailheadCardSpec } from "@/utils/socialCardCatalog";
+import { buildSocialCardImageUrl } from "@/utils/socialCardSpec";
 import { Picture } from "astro:assets";
 import type { CollectionEntry } from "astro:content";
 
@@ -17,9 +20,33 @@ interface Props {
 }
 
 const { entry } = Astro.props;
+const socialCard = await buildTrailheadCardSpec(entry);
+const trailheadPath = `/trailheads/${entry.id}/`;
+const trailheadJsonLd = [
+  buildTrailheadJsonLd({
+    name: entry.data.name,
+    description: entry.data.description,
+    path: trailheadPath,
+    imageUrl: buildSocialCardImageUrl(socialCard),
+    directionsLink: entry.data.directionsLink,
+    location: entry.data.location,
+    latitude: entry.data.latitude,
+    longitude: entry.data.longitude,
+  }),
+  buildBreadcrumbJsonLd([
+    { name: "Home", path: "/" },
+    { name: "Visit", path: "/visit/" },
+    { name: entry.data.name, path: trailheadPath },
+  ]),
+];
 ---
 
-<Layout title={entry.data.name} description={entry.data.description}>
+<Layout
+  title={entry.data.name}
+  description={entry.data.description}
+  socialCard={socialCard}
+  jsonLd={trailheadJsonLd}
+>
   <div class="page trailhead-detail">
     <!-- Record Detail Hero -->
     <section class="subpage-hero" aria-labelledby="trailhead-hero-title">

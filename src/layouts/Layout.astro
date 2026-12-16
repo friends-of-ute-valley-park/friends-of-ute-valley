@@ -5,10 +5,13 @@ import { ClientRouter } from "astro:transitions";
 
 import NavigationBar from "@components/NavigationBar.vue";
 import NavigationFooter from "@components/NavigationFooter.astro";
+import SeoHead from "@components/SeoHead.astro";
 import SocialLinks from "@components/SocialLinks.astro";
 import VolunteerBanner from "@components/VolunteerBanner.astro";
 
 import { getUpcomingVolunteerEvents } from "@/utils/content";
+import type { JsonLdNode } from "@/utils/seo";
+import type { SocialCardSpec } from "@/utils/socialCardSpec";
 const upcomingVolunteerEvents = await getUpcomingVolunteerEvents();
 const volunteerEventSummaries = upcomingVolunteerEvents.map(({ data: { date, time } }) => ({ date, time }));
 
@@ -16,12 +19,28 @@ export interface Props {
   title: string;
   description?: string;
   immersive?: boolean;
+  ogType?: "website" | "article";
+  ogTitle?: string;
+  ogDescription?: string;
+  socialCard?: SocialCardSpec;
+  publishedTime?: string;
+  jsonLd?: readonly JsonLdNode[];
+  noindex?: boolean;
+  isHome?: boolean;
 }
 
 const {
   title,
   description = "Friends of Ute Valley Park is a volunteer-led nonprofit helping protect, restore, and advocate for Ute Valley Park in Colorado Springs.",
   immersive = false,
+  ogType,
+  ogTitle,
+  ogDescription,
+  socialCard,
+  publishedTime,
+  jsonLd,
+  noindex,
+  isHome = false,
 } = Astro.props;
 ---
 
@@ -31,12 +50,22 @@ const {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width" />
     <meta name="theme-color" content="#fafaf9" />
-    <meta name="description" content={description} />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
     <meta name="generator" content={Astro.generator} />
     <link rel="sitemap" href="/sitemap-index.xml" />
     <Font cssVariable="--font-editorial-serif" preload />
-    <title>{title} - Friends of Ute Valley Park</title>
+    <SeoHead
+      title={title}
+      description={description}
+      ogType={ogType}
+      ogTitle={ogTitle}
+      ogDescription={ogDescription}
+      socialCard={socialCard}
+      publishedTime={publishedTime}
+      jsonLd={jsonLd}
+      noindex={noindex}
+      isHome={isHome}
+    />
   </head>
   <ClientRouter />
 

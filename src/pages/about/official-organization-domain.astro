@@ -1,5 +1,6 @@
 ---
 import Layout from "@layouts/Layout.astro";
+import { buildBreadcrumbJsonLd } from "@/utils/seo";
 
 const domainFacts = [
   {
@@ -31,11 +32,19 @@ const domainFacts = [
     value: "contact@fuvp.org",
   },
 ];
+const domainJsonLd = [
+  buildBreadcrumbJsonLd([
+    { name: "Home", path: "/" },
+    { name: "About", path: "/about/" },
+    { name: "Official Organization Domain", path: "/about/official-organization-domain/" },
+  ]),
+];
 ---
 
 <Layout
   title="Official Organization Domain"
   description="Confirmation that fuvp.org is the official domain used by Friends of Ute Valley Park for its public website and organizational email."
+  jsonLd={domainJsonLd}
 >
   <div class="page organization-domain-page">
     <!-- Masthead Utility Hero -->

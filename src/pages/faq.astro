@@ -2,6 +2,7 @@
 import Layout from "@layouts/Layout.astro";
 import LeaveNoTraceSmall from "@components/LeaveNoTraceSmall.astro";
 import { parkHoursFaqAnswer } from "@/utils/date";
+import { buildBreadcrumbJsonLd, buildFaqJsonLd } from "@/utils/seo";
 
 const faqs = [
   {
@@ -46,11 +47,19 @@ const faqs = [
       'Browse upcoming trail workdays and seasonal schedules on the <a class="text-link" href="/volunteer/">Volunteer page</a>.',
   },
 ];
+const faqJsonLd = [
+  buildFaqJsonLd(faqs),
+  buildBreadcrumbJsonLd([
+    { name: "Home", path: "/" },
+    { name: "FAQ", path: "/faq/" },
+  ]),
+];
 ---
 
 <Layout
   title="FAQ"
   description="Read frequently asked questions about Ute Valley Park including hours, parking, wildlife safety, and volunteer opportunities."
+  jsonLd={faqJsonLd}
 >
   <div class="page faq-page">
     <!-- Masthead Utility Hero -->

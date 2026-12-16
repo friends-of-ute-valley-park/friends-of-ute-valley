@@ -3,6 +3,9 @@ import { getCollection, render } from "astro:content";
 import Layout from "../../layouts/Layout.astro";
 import { resolveMeetingLocation } from "../../utils/EventData";
 import { formatShortMonthDayYear } from "../../utils/date";
+import { buildBreadcrumbJsonLd, buildEventJsonLd } from "@/utils/seo";
+import { buildEventCardSpec } from "@/utils/socialCardCatalog";
+import { buildSocialCardImageUrl } from "@/utils/socialCardSpec";
 import { Picture } from "astro:assets";
 import volunteerImage from "../../assets/images/volunteer.jpg";
 
@@ -19,9 +22,39 @@ const { Content } = await render(entry);
 
 const meetingLocations = await getCollection("trailheads");
 const locationInformation = resolveMeetingLocation(entry.data, meetingLocations);
+const { meetingLocation } = entry.data;
+const matchedTrailhead =
+  meetingLocation.kind === "trailhead"
+    ? meetingLocations.find((loc) => loc.data.id === meetingLocation.trailheadId)
+    : undefined;
+const socialCard = buildEventCardSpec(entry, meetingLocations);
+const eventPath = `/events/${entry.id}/`;
+const eventJsonLd = [
+  buildEventJsonLd({
+    name: entry.data.title,
+    description: entry.data.description,
+    path: eventPath,
+    startDate: entry.data.date,
+    imageUrl: buildSocialCardImageUrl(socialCard),
+    locationName: locationInformation.name,
+    directionsLink: locationInformation.directionsLink,
+    latitude: matchedTrailhead?.data.latitude,
+    longitude: matchedTrailhead?.data.longitude,
+  }),
+  buildBreadcrumbJsonLd([
+    { name: "Home", path: "/" },
+    { name: "Volunteer", path: "/volunteer/" },
+    { name: entry.data.title, path: eventPath },
+  ]),
+];
 ---
 
-<Layout title={entry.data.title} description={entry.data.description}>
+<Layout
+  title={entry.data.title}
+  description={entry.data.description}
+  socialCard={socialCard}
+  jsonLd={eventJsonLd}
+>
   <div class="page event-detail">
     <!-- Record Detail Hero -->
     <section class="subpage-hero" aria-labelledby="event-hero-title">

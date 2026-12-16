@@ -17,6 +17,7 @@ import lntLogo from "../assets/images/logos/leave-no-trace.png";
 import { formatShortMonthDayYear, getParkHoursForDate } from "@/utils/date";
 import { getPublishedNewsEntries, getSortedTrailheads, getUpcomingVolunteerEvents } from "@/utils/content";
 import { toVolunteerEventView } from "@/utils/EventData";
+import { buildHomeJsonLd } from "@/utils/seo";
 import { assertTrailSummary } from "@/utils/trailData";
 import trailConditions from "@/data/generated/trailforks-summary.json";
 
@@ -230,6 +231,8 @@ const leaveNoTracePractices = [
   title="Home"
   description="Friends of Ute Valley Park helps protect and maintain a 550-acre urban wildland in Colorado Springs through stewardship, education, and community action."
   immersive
+  isHome
+  jsonLd={buildHomeJsonLd()}
 >
   <div class="home-editorial">
     <!-- Opening Stage: Full-Bleed Hero + Integrated Park Status (in-hero at XL, compact utility strip below XL) -->
