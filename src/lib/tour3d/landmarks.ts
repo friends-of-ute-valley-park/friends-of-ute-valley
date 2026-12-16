@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { computeDropState, createRng, pointInPolygon } from './projection';
-import { alignSurfaces, drape, SurfaceBatch } from './trails';
+import { alignSurfaces, drape, resolveUteArchPlacement, SurfaceBatch } from './trails';
 import type { OsmFeaturesData, TerrainSampler, TrailheadInfo, WorldLayerHandle, WorldPoint2D as Point } from './types';
 
-export const UTE_ARCH_POS = { x: -310, z: -99 };
+export const UTE_ARCH_POS = { x: -806.3, z: -360.5 };
 
 export interface ParkingSpot {
   x: number;
@@ -1387,28 +1387,8 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
   const yJunc = assembly(-793, -905, 0.25, 0.49, sampler.getHeight(-793, -905));
   block(yJunc, 0xc28b52, 8.6, 0.62, 8.6, 0, 1.3, 0);
 
-  // Ute Valley Stone Arch straddling over Rocky Top Loop
-  const archX = UTE_ARCH_POS.x;
-  const archZ = UTE_ARCH_POS.z;
-  let archAngle = 0.72;
-  let bestArchDistSq = Infinity;
-  let snappedArchX = archX;
-  let snappedArchZ = archZ;
-  for (const { points } of trailPaths) {
-    for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1];
-      const b = points[i];
-      const mx = (a.x + b.x) / 2;
-      const mz = (a.z + b.z) / 2;
-      const dSq = (mx - archX) ** 2 + (mz - archZ) ** 2;
-      if (dSq < bestArchDistSq) {
-        bestArchDistSq = dSq;
-        snappedArchX = mx;
-        snappedArchZ = mz;
-        archAngle = Math.atan2(b.z - a.z, b.x - a.x) + Math.PI / 2;
-      }
-    }
-  }
+  // Ute Valley Stone Arch straddling over the nearest trail to 38.919744, -104.856809
+  const { x: snappedArchX, z: snappedArchZ, angle: archAngle } = resolveUteArchPlacement(sampler, trailPaths);
   UTE_ARCH_POS.x = snappedArchX;
   UTE_ARCH_POS.z = snappedArchZ;
   avoidBoxes.push({ minX: snappedArchX - 24, maxX: snappedArchX + 24, minZ: snappedArchZ - 24, maxZ: snappedArchZ + 24 });

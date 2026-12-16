@@ -35,6 +35,65 @@ export interface TrailsHandle extends WorldLayerHandle {
   syncCamera(camera: THREE.Camera): void;
 }
 
+export interface ArchPlacement {
+  x: number;
+  z: number;
+  angle: number;
+}
+
+export const UTE_ARCH_COORDS = { lat: 38.919744, lon: -104.856809 } as const;
+
+export function resolveUteArchPlacement(sampler: TerrainSampler, trailPaths: Array<{ points: THREE.Vector3[] }>): ArchPlacement {
+  const [archX, archZ] = sampler.latLonToWorld(UTE_ARCH_COORDS.lat, UTE_ARCH_COORDS.lon);
+  let bestStraightDistSq = Infinity;
+  let straightPlacement: ArchPlacement | null = null;
+  let bestFallbackDistSq = Infinity;
+  let fallbackPlacement: ArchPlacement = { x: archX, z: archZ, angle: 0.72 };
+
+  for (const { points } of trailPaths) {
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1];
+      const b = points[i];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const len = Math.hypot(dx, dz);
+      if (len < 1e-4) continue;
+      const mx = (a.x + b.x) / 2;
+      const mz = (a.z + b.z) / 2;
+      const dSq = (mx - archX) ** 2 + (mz - archZ) ** 2;
+      const angle = Math.atan2(dz, dx) - Math.PI / 2;
+
+      if (dSq < bestFallbackDistSq) {
+        bestFallbackDistSq = dSq;
+        fallbackPlacement = { x: mx, z: mz, angle };
+      }
+
+      // Prefer a segment with a straight ±10m approach so neither stone pillar clips a trail bend
+      if (i >= 3 && i + 2 < points.length) {
+        const prev = points[i - 3];
+        const next = points[i + 2];
+        const ux = dx / len;
+        const uz = dz / len;
+        const inDx = a.x - prev.x;
+        const inDz = a.z - prev.z;
+        const inLen = Math.hypot(inDx, inDz);
+        const outDx = next.x - b.x;
+        const outDz = next.z - b.z;
+        const outLen = Math.hypot(outDx, outDz);
+        if (inLen > 1e-4 && outLen > 1e-4) {
+          const inDot = (inDx * ux + inDz * uz) / inLen;
+          const outDot = (outDx * ux + outDz * uz) / outLen;
+          if (inDot >= 0.96 && outDot >= 0.96 && dSq < bestStraightDistSq) {
+            bestStraightDistSq = dSq;
+            straightPlacement = { x: mx, z: mz, angle };
+          }
+        }
+      }
+    }
+  }
+  return straightPlacement ?? fallbackPlacement;
+}
+
 export function drape(points: WorldPoint2D[], sampler: TerrainSampler, step: number, lift: number): THREE.Vector3[] {
   const path: THREE.Vector3[] = [];
   for (let i = 0; i < points.length; i++) {
@@ -1602,6 +1661,7 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     );
   }
 
+  const archPlacement = resolveUteArchPlacement(sampler, paths);
   addMiniMarker(
     {
       id: 'landmark-stone-arch',
@@ -1609,8 +1669,8 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
       title: 'Ute Valley Arch',
       subtitle: 'Natural Stone Arch',
       description: 'Natural Laramie Formation sandstone archway spanning directly over the trail.',
-      x: -310,
-      z: -99,
+      x: archPlacement.x,
+      z: archPlacement.z,
     },
     '#c68240',
     'Stone Arch',

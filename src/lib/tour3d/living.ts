@@ -563,6 +563,169 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
     rightWing.castShadow = false;
   }
 
+  // Playful orange cat and tabby cat chasing fluttering butterflies outside house 4363 (791.4, -228.0)
+  interface CatPalette {
+    coat: string;
+    belly: string;
+    stripe: string;
+    nose: string;
+    innerEar: string;
+  }
+
+  function yardCat(root: THREE.Group, palette: CatPalette, phaseOffset: number): (t: number, hop: number) => void {
+    const body = new Part();
+    // Sleek cat torso + creamy chest/belly
+    body.oval(palette.coat, [0, 1.12, 0], [0.52, 0.54, 1.14]);
+    body.oval(palette.belly, [0, 0.98, 0.52], [0.4, 0.38, 0.62]);
+    // Distinct back & flank stripes
+    for (const sz of [-0.52, -0.05, 0.42]) {
+      body.oval(palette.stripe, [0, 1.38, sz], [0.53, 0.24, 0.16]);
+    }
+    // Round head + muzzle + pink nose + dark eyes + pointed triangular cat ears
+    body.oval(palette.coat, [0, 1.82, 1.08], [0.52, 0.46, 0.5]);
+    body.oval(palette.stripe, [0, 2.16, 1.06], [0.16, 0.14, 0.24]);
+    body.oval(palette.belly, [0, 1.66, 1.5], [0.3, 0.22, 0.2]);
+    body.oval(palette.nose, [0, 1.72, 1.68], [0.1, 0.08, 0.08]);
+    for (const s of [-1, 1]) {
+      body.oval(ink, [s * 0.23, 1.88, 1.48], [0.09, 0.1, 0.08]);
+      body.add(new THREE.ConeGeometry(0.24, 0.58, 4).rotateZ(-s * 0.22), palette.coat, s * 0.32, 2.32, 1.04);
+      body.add(new THREE.ConeGeometry(0.13, 0.36, 4).rotateZ(-s * 0.22), palette.innerEar, s * 0.31, 2.28, 1.14);
+    }
+    const bodyMesh = attach(root, body);
+
+    // Perky curved upright cat tail with stripe accent
+    const tailPart = new Part();
+    tailPart.rod(palette.coat, [0, 0, 0], [0, 0.92, -0.44], 0.15, 0.12);
+    tailPart.rod(palette.stripe, [0, 0.92, -0.44], [0, 1.52, -0.18], 0.12, 0.09);
+    const tail = attach(root, tailPart, 0, 1.32, -1.0);
+
+    // Four nimble legs with cream paws
+    const legs: Array<{ mesh: THREE.Mesh; phase: number; isFront: boolean }> = [];
+    for (const s of [-1, 1]) {
+      for (const end of [-1, 1]) {
+        const leg = new Part();
+        leg.rod(palette.coat, [0, 0, 0], [0, -0.88, 0], 0.15, 0.12);
+        leg.oval(palette.belly, [0, -0.9, 0.08], [0.16, 0.11, 0.2]);
+        const mesh = attach(root, leg, s * 0.31, 0.94, end * 0.68);
+        legs.push({ mesh, phase: s * end > 0 ? 0 : Math.PI, isFront: end > 0 });
+      }
+    }
+
+    return (t: number, hop: number) => {
+      bodyMesh.position.y = 0.09 * Math.abs(Math.sin(t * 9 + phaseOffset));
+      tail.rotation.z = 0.42 * Math.sin(t * 7.5 + phaseOffset);
+      tail.rotation.x = 0.15 * Math.sin(t * 4.2 + phaseOffset);
+      for (const leg of legs) {
+        // When hopping toward a low butterfly, reach front paws playfully up!
+        leg.mesh.rotation.x = leg.isFront && hop > 0.25 ? -0.95 * hop : 0.62 * Math.sin(t * 9 + leg.phase + phaseOffset);
+      }
+    };
+  }
+
+  function butterfly(root: THREE.Group, wingColor: string, accentColor: string): (t: number) => void {
+    const body = new Part();
+    body.rod('#26201e', [0, 0, -0.34], [0, 0, 0.34], 0.06, 0.05);
+    const bodyMesh = attach(root, body);
+    bodyMesh.castShadow = false;
+
+    const wingMeshes: THREE.Mesh[] = [];
+    for (const s of [-1, 1]) {
+      const wing = new Part();
+      wing.oval(wingColor, [s * 0.52, 0.04, 0.16], [0.56, 0.06, 0.38], 0.08);
+      wing.oval(accentColor, [s * 0.4, 0.03, -0.26], [0.42, 0.06, 0.29], -0.06);
+      const mesh = attach(root, wing, s * 0.05, 0, 0);
+      mesh.castShadow = false;
+      wingMeshes.push(mesh);
+    }
+
+    return (t: number) => {
+      const flap = 0.72 * Math.sin(t * 24);
+      wingMeshes[0].rotation.z = -flap;
+      wingMeshes[1].rotation.z = flap;
+    };
+  }
+
+  const catShadowDisc = new THREE.CircleGeometry(1, 12).rotateX(-Math.PI / 2).scale(0.88, 1, 1.48);
+  const catYardConfigs: Array<{
+    name: string;
+    palette: CatPalette;
+    wingColor: string;
+    accentColor: string;
+    cx: number;
+    cz: number;
+    rx: number;
+    rz: number;
+    speed: number;
+    phase: number;
+  }> = [
+    {
+      name: 'Orange cat',
+      palette: { coat: '#ee862b', belly: '#fff0d4', stripe: '#c85a16', nose: '#eb8d99', innerEar: '#f7b6b2' },
+      wingColor: '#ffb72b',
+      accentColor: '#ffe98a',
+      cx: 780.2,
+      cz: -242.4,
+      rx: 2.9,
+      rz: 2.5,
+      speed: 0.72,
+      phase: 0.3,
+    },
+    {
+      name: 'Tabby cat',
+      palette: { coat: '#9c8f80', belly: '#f0e9dc', stripe: '#433932', nose: '#dd8a92', innerEar: '#e8b4b4' },
+      wingColor: '#48c3f7',
+      accentColor: '#fff6d1',
+      cx: 788.6,
+      cz: -245.4,
+      rx: 2.8,
+      rz: 2.4,
+      speed: 0.84,
+      phase: 2.4,
+    },
+  ];
+
+  for (let i = 0; i < catYardConfigs.length; i++) {
+    const cfg = catYardConfigs[i];
+    const butterflyPath = (t: number): [number, number, number] => {
+      const a = cfg.phase + t * cfg.speed;
+      const x = cfg.cx + cfg.rx * Math.sin(a) + 0.65 * Math.cos(a * 2.1);
+      const z = cfg.cz + cfg.rz * Math.sin(a * 2) * 0.58 + 0.5 * Math.cos(a);
+      // Swoop gracefully between 1.9 and 4.3 units above ground
+      const alt = 3.05 + 1.15 * Math.sin(t * 2.1 + cfg.phase * 1.7);
+      return [x, z, alt];
+    };
+
+    let animateButterfly: ((t: number) => void) | null = null;
+    const bfRoot = actor('Butterfly', (t) => {
+      const [bx, bz, alt] = butterflyPath(t);
+      const [nx, nz] = butterflyPath(t + 0.08);
+      bfRoot.position.set(bx, sampler.getHeight(bx, bz) + alt, bz);
+      bfRoot.rotation.set(0.14 * Math.sin(t * 4.5 + i), Math.atan2(nx - bx, nz - bz), 0, 'YXZ');
+      animateButterfly?.(t + i * 1.3);
+    });
+    animateButterfly = butterfly(bfRoot, cfg.wingColor, cfg.accentColor);
+
+    let animateCat: ((t: number, hop: number) => void) | null = null;
+    const catModel = new THREE.Group();
+    const catRoot = actor(cfg.name, (t) => {
+      const [cx, cz] = butterflyPath(t - 0.58);
+      const [tx, tz, bAlt] = butterflyPath(t);
+      // Playful little pounce-hop when the butterfly swoops low!
+      const hop = THREE.MathUtils.smoothstep(2.55 - bAlt, 0, 0.72);
+      const hopLift = hop * 0.85 * Math.abs(Math.sin(t * 6.5 + i));
+      catRoot.position.set(cx, sampler.getHeight(cx, cz), cz);
+      catRoot.rotation.y = Math.atan2(tx - cx, tz - cz);
+      catModel.position.y = hopLift;
+      catModel.rotation.x = -hop * 0.28;
+      animateCat?.(t, hop);
+    });
+    catRoot.add(catModel);
+    animateCat = yardCat(catModel, cfg.palette, i * 2.1);
+    const catShadow = new THREE.Mesh(catShadowDisc, shadowMaterial);
+    catShadow.position.y = 0.16;
+    catRoot.add(catShadow);
+  }
+
   function updateBuild(progress: number): void {
     for (const a of actors) {
       if (a.landed && progress >= a.start + a.duration) continue;
