@@ -74,18 +74,135 @@ function route(points: THREE.Vector3[]): RouteSampler {
   return { length, sample };
 }
 
-export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInput[], roadPaths: THREE.Vector3[][], propObstacles: PropObstacle[] = []): LivingHandle {
-  const group = new THREE.Group();
-  const rng = createRng(8165);
-  const material = new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: true });
+type Attach = (parent: THREE.Object3D, part: Part | THREE.BufferGeometry, x?: number, y?: number, z?: number) => THREE.Mesh;
 
-  function attach(parent: THREE.Object3D, part: Part | THREE.BufferGeometry, x = 0, y = 0, z = 0): THREE.Mesh {
+function makeAttach(material: THREE.Material): Attach {
+  return (parent, part, x = 0, y = 0, z = 0) => {
     const mesh = new THREE.Mesh(part instanceof Part ? part.geometry() : part, material);
     mesh.castShadow = true;
     mesh.position.set(x, y, z);
     parent.add(mesh);
     return mesh;
+  };
+}
+
+const dogCoats = [
+  { coat: '#e2b25c', chest: '#fff3d6', ear: '#b88538' }, // Golden Retriever
+  { coat: '#6e452c', chest: '#9b6b49', ear: '#4a2c1b' }, // Chocolate Lab
+  { coat: '#2b303a', chest: '#f4efe3', ear: '#1f232b' }, // Husky / Black Lab
+  { coat: '#bc6037', chest: '#f8f0df', ear: '#8c3f20' }, // Red Aussie Shepherd
+];
+
+function leashedDog(attach: Attach, root: THREE.Group, i: number, side: number): (t: number) => void {
+  const palette = dogCoats[i % dogCoats.length];
+  const collarHex = jerseys[(i + 3) % jerseys.length];
+  const dogGroup = new THREE.Group();
+  const dogX = side * 2.25;
+  const dogZ = 3.1;
+  dogGroup.position.set(dogX, 0, dogZ);
+  root.add(dogGroup);
+
+  const body = new Part();
+  // Plump stylized body + lighter chest
+  body.oval(palette.coat, [0, 1.85, 0], [0.74, 0.78, 1.55]);
+  body.oval(palette.chest, [0, 1.72, 0.92], [0.62, 0.62, 0.62]);
+  // Bright outdoor collar
+  body.add(new THREE.CylinderGeometry(0.56, 0.6, 0.28, 7).rotateX(0.35), collarHex, 0, 2.22, 1.15);
+  // Eager head + snout + dark nose + floppy ears
+  body.oval(palette.coat, [0, 2.74, 1.55], [0.64, 0.62, 0.74]);
+  body.oval(palette.chest, [0, 2.52, 2.18], [0.36, 0.3, 0.45]);
+  body.oval(ink, [0, 2.6, 2.56], [0.16, 0.14, 0.14]);
+  for (const es of [-1, 1]) {
+    body.oval(palette.ear, [es * 0.56, 2.68, 1.38], [0.22, 0.46, 0.3], 0.18);
   }
+  const dogBody = attach(dogGroup, body);
+
+  // Cheerful wagging tail
+  const tailPart = new Part();
+  tailPart.rod(palette.coat, [0, 0, 0], [0, 0.95, -0.82], 0.22, 0.13);
+  const tail = attach(dogGroup, tailPart, 0, 2.15, -1.32);
+
+  // Four trotting legs
+  const legPairs: Array<{ mesh: THREE.Mesh; phase: number }> = [];
+  for (const s of [-1, 1]) {
+    for (const end of [-1, 1]) {
+      const leg = new Part();
+      leg.rod(palette.coat, [0, 0, 0], [0, -1.45, 0], 0.22, 0.17);
+      leg.oval(palette.chest, [0, -1.45, 0.14], [0.24, 0.16, 0.32]);
+      const mesh = attach(dogGroup, leg, s * 0.45, 1.52, end * 0.92);
+      legPairs.push({ mesh, phase: s * end > 0 ? 0 : Math.PI });
+    }
+  }
+
+  // Crisp visible leash connecting hiker's hand right to the dog's collar!
+  const leashPart = new Part();
+  const handPos: XYZ = [side * 1.33, 3.22, 0.45];
+  const collarPos: XYZ = [dogX, 2.32, dogZ + 1.15];
+  const sagMid: XYZ = [(handPos[0] + collarPos[0]) * 0.5, (handPos[1] + collarPos[1]) * 0.5 - 0.38, (handPos[2] + collarPos[2]) * 0.5];
+  leashPart.rod(collarHex, handPos, sagMid, 0.09);
+  leashPart.rod(collarHex, sagMid, collarPos, 0.09);
+  attach(root, leashPart);
+
+  return (t: number) => {
+    dogBody.position.y = 0.12 * Math.abs(Math.sin(t * 7.5));
+    tail.rotation.z = 0.52 * Math.sin(t * 14.5 + i);
+    for (const leg of legPairs) {
+      leg.mesh.rotation.x = 0.5 * Math.sin(t * 7.5 + leg.phase);
+    }
+  };
+}
+
+function hiker(attach: Attach, root: THREE.Group, i: number, withDog: boolean): (t: number) => void {
+  const shirt = jerseys[(i + 1) % 6];
+  const torso = new Part();
+  torso.rod(shirt, [0, 2.98, 0], [0, 5.68, 0.15], 1, 1.34);
+  torso.oval(tan, [0, 6.37, 0.23], [1.02, 1.16, 1.04]);
+  torso.add(new THREE.CylinderGeometry(1.78, 1.8, 0.23, 9), '#e7b55a', 0, 7.05, 0.2);
+  torso.add(new THREE.CylinderGeometry(0.82, 1.05, 0.92, 8), cream, 0, 7.57, 0.2);
+  torso.add(new THREE.BoxGeometry(2.28, 2.83, 1.33), ['#ff7420', '#068580', '#ca2435', '#e29c13'][i % 4], 0, 4.56, -1.19);
+  torso.rod(cream, [-1.22, 5.97, -1.13], [1.22, 5.97, -1.13], 0.37);
+  const body = attach(root, torso);
+  const dogSide = i % 2 === 0 ? 1 : -1;
+  const limbs: Array<{ s: number; leg: THREE.Mesh; arm: THREE.Mesh }> = [];
+  for (const s of [-1, 1]) {
+    const leg = new Part();
+    const arm = new Part();
+    leg.rod(ink, [0, 0, 0], [0, -2.72, 0], 0.52, 0.37);
+    leg.oval('#623e2e', [0, -2.76, 0.23], [0.58, 0.46, 0.87]);
+    arm.rod(shirt, [0, 0, 0], [0, -1.16, -0.13], 0.48, 0.38);
+    arm.rod(tan, [0, -1.16, -0.13], [0, -2.27, 0.23], 0.32);
+    limbs.push({ s, leg: attach(root, leg, s * 0.56, 3.12, 0), arm: attach(root, arm, s * 1.33, 5.35, 0) });
+  }
+  const animateDog = withDog ? leashedDog(attach, root, i, dogSide) : undefined;
+  return (t: number) => {
+    body.position.y = 0.12 * Math.sin(t * 7);
+    for (const { s, leg, arm } of limbs) {
+      leg.rotation.x = s * 0.46 * Math.sin(t * 3.5);
+      // Keep the leash-holding arm steady slightly forward when walking a dog!
+      arm.rotation.x = withDog && s === dogSide ? -0.18 + 0.08 * Math.sin(t * 3.5) : -leg.rotation.x * 0.89;
+    }
+    animateDog?.(t);
+  };
+}
+
+/** A standalone walking hiker (about 8 m tall in world units), facing +Z, feet at y ≈ 0. */
+export interface HikerFigure {
+  root: THREE.Group;
+  animate: (t: number) => void;
+}
+
+export function buildHikerFigure(variant: number): HikerFigure {
+  const root = new THREE.Group();
+  const attach = makeAttach(new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: true }));
+  return { root, animate: hiker(attach, root, variant, false) };
+}
+
+export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInput[], roadPaths: THREE.Vector3[][], propObstacles: PropObstacle[] = []): LivingHandle {
+  const group = new THREE.Group();
+  const rng = createRng(8165);
+  const material = new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: true });
+
+  const attach = makeAttach(material);
 
   const actors: Array<{
     root: THREE.Group;
@@ -174,105 +291,6 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
     };
   }
 
-  const dogCoats = [
-    { coat: '#e2b25c', chest: '#fff3d6', ear: '#b88538' }, // Golden Retriever
-    { coat: '#6e452c', chest: '#9b6b49', ear: '#4a2c1b' }, // Chocolate Lab
-    { coat: '#2b303a', chest: '#f4efe3', ear: '#1f232b' }, // Husky / Black Lab
-    { coat: '#bc6037', chest: '#f8f0df', ear: '#8c3f20' }, // Red Aussie Shepherd
-  ];
-
-  function leashedDog(root: THREE.Group, i: number, side: number): (t: number) => void {
-    const palette = dogCoats[i % dogCoats.length];
-    const collarHex = jerseys[(i + 3) % jerseys.length];
-    const dogGroup = new THREE.Group();
-    const dogX = side * 2.25;
-    const dogZ = 3.1;
-    dogGroup.position.set(dogX, 0, dogZ);
-    root.add(dogGroup);
-
-    const body = new Part();
-    // Plump stylized body + lighter chest
-    body.oval(palette.coat, [0, 1.85, 0], [0.74, 0.78, 1.55]);
-    body.oval(palette.chest, [0, 1.72, 0.92], [0.62, 0.62, 0.62]);
-    // Bright outdoor collar
-    body.add(new THREE.CylinderGeometry(0.56, 0.6, 0.28, 7).rotateX(0.35), collarHex, 0, 2.22, 1.15);
-    // Eager head + snout + dark nose + floppy ears
-    body.oval(palette.coat, [0, 2.74, 1.55], [0.64, 0.62, 0.74]);
-    body.oval(palette.chest, [0, 2.52, 2.18], [0.36, 0.3, 0.45]);
-    body.oval(ink, [0, 2.6, 2.56], [0.16, 0.14, 0.14]);
-    for (const es of [-1, 1]) {
-      body.oval(palette.ear, [es * 0.56, 2.68, 1.38], [0.22, 0.46, 0.3], 0.18);
-    }
-    const dogBody = attach(dogGroup, body);
-
-    // Cheerful wagging tail
-    const tailPart = new Part();
-    tailPart.rod(palette.coat, [0, 0, 0], [0, 0.95, -0.82], 0.22, 0.13);
-    const tail = attach(dogGroup, tailPart, 0, 2.15, -1.32);
-
-    // Four trotting legs
-    const legPairs: Array<{ mesh: THREE.Mesh; phase: number }> = [];
-    for (const s of [-1, 1]) {
-      for (const end of [-1, 1]) {
-        const leg = new Part();
-        leg.rod(palette.coat, [0, 0, 0], [0, -1.45, 0], 0.22, 0.17);
-        leg.oval(palette.chest, [0, -1.45, 0.14], [0.24, 0.16, 0.32]);
-        const mesh = attach(dogGroup, leg, s * 0.45, 1.52, end * 0.92);
-        legPairs.push({ mesh, phase: s * end > 0 ? 0 : Math.PI });
-      }
-    }
-
-    // Crisp visible leash connecting hiker's hand right to the dog's collar!
-    const leashPart = new Part();
-    const handPos: XYZ = [side * 1.33, 3.22, 0.45];
-    const collarPos: XYZ = [dogX, 2.32, dogZ + 1.15];
-    const sagMid: XYZ = [(handPos[0] + collarPos[0]) * 0.5, (handPos[1] + collarPos[1]) * 0.5 - 0.38, (handPos[2] + collarPos[2]) * 0.5];
-    leashPart.rod(collarHex, handPos, sagMid, 0.09);
-    leashPart.rod(collarHex, sagMid, collarPos, 0.09);
-    attach(root, leashPart);
-
-    return (t: number) => {
-      dogBody.position.y = 0.12 * Math.abs(Math.sin(t * 7.5));
-      tail.rotation.z = 0.52 * Math.sin(t * 14.5 + i);
-      for (const leg of legPairs) {
-        leg.mesh.rotation.x = 0.5 * Math.sin(t * 7.5 + leg.phase);
-      }
-    };
-  }
-
-  function hiker(root: THREE.Group, i: number, withDog: boolean): (t: number) => void {
-    const shirt = jerseys[(i + 1) % 6];
-    const torso = new Part();
-    torso.rod(shirt, [0, 2.98, 0], [0, 5.68, 0.15], 1, 1.34);
-    torso.oval(tan, [0, 6.37, 0.23], [1.02, 1.16, 1.04]);
-    torso.add(new THREE.CylinderGeometry(1.78, 1.8, 0.23, 9), '#e7b55a', 0, 7.05, 0.2);
-    torso.add(new THREE.CylinderGeometry(0.82, 1.05, 0.92, 8), cream, 0, 7.57, 0.2);
-    torso.add(new THREE.BoxGeometry(2.28, 2.83, 1.33), ['#ff7420', '#068580', '#ca2435', '#e29c13'][i % 4], 0, 4.56, -1.19);
-    torso.rod(cream, [-1.22, 5.97, -1.13], [1.22, 5.97, -1.13], 0.37);
-    const body = attach(root, torso);
-    const dogSide = i % 2 === 0 ? 1 : -1;
-    const limbs: Array<{ s: number; leg: THREE.Mesh; arm: THREE.Mesh }> = [];
-    for (const s of [-1, 1]) {
-      const leg = new Part();
-      const arm = new Part();
-      leg.rod(ink, [0, 0, 0], [0, -2.72, 0], 0.52, 0.37);
-      leg.oval('#623e2e', [0, -2.76, 0.23], [0.58, 0.46, 0.87]);
-      arm.rod(shirt, [0, 0, 0], [0, -1.16, -0.13], 0.48, 0.38);
-      arm.rod(tan, [0, -1.16, -0.13], [0, -2.27, 0.23], 0.32);
-      limbs.push({ s, leg: attach(root, leg, s * 0.56, 3.12, 0), arm: attach(root, arm, s * 1.33, 5.35, 0) });
-    }
-    const animateDog = withDog ? leashedDog(root, i, dogSide) : undefined;
-    return (t: number) => {
-      body.position.y = 0.12 * Math.sin(t * 7);
-      for (const { s, leg, arm } of limbs) {
-        leg.rotation.x = s * 0.46 * Math.sin(t * 3.5);
-        // Keep the leash-holding arm steady slightly forward when walking a dog!
-        arm.rotation.x = withDog && s === dogSide ? -0.18 + 0.08 * Math.sin(t * 3.5) : -leg.rotation.x * 0.89;
-      }
-      animateDog?.(t);
-    };
-  }
-
   const paths: Array<RouteSampler & { name: string }> = [];
   for (const t of trails) {
     const r = route(t.points);
@@ -339,7 +357,7 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
         root.rotation.set(kind === 'Hiker' ? 0 : -pitch * dirSign, heading + turn * Math.PI, kind === 'Biker' ? THREE.MathUtils.clamp(bend * 0.035, -0.32, 0.32) : 0, 'YXZ');
         animate?.(t + i);
       });
-      animate = kind === 'Biker' ? biker(root, i) : kind === 'Hiker' ? hiker(root, i, i % 5 < 2) : undefined;
+      animate = kind === 'Biker' ? biker(root, i) : kind === 'Hiker' ? hiker(attach, root, i, i % 5 < 2) : undefined;
       if (kind === 'Car') attach(root, vehicleGeometry(i));
     }
   }

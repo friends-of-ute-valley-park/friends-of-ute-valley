@@ -7,6 +7,7 @@
   --tour-pine: #2f5b33;
   --tour-border: rgba(34, 38, 41, 0.14);
   --tour-shadow: 0 10px 30px rgba(24, 28, 32, 0.14);
+  --tour-locate: #1a73e8;
 }
 
 * {
@@ -15,6 +16,18 @@
 
 [hidden] {
   display: none !important;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 html,
@@ -567,6 +580,177 @@ body,
   color: rgba(34, 38, 41, 0.45);
 }
 
+.locate-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 13px 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--tour-border);
+  background: var(--tour-surface-strong);
+  color: var(--tour-ink);
+  font-size: 13px;
+  font-weight: 650;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.locate-btn:hover {
+  border-color: var(--tour-locate);
+  color: var(--tour-locate);
+}
+
+.locate-icon {
+  flex: none;
+}
+
+.locate-btn[data-state='idle'] .locate-dot {
+  opacity: 0;
+}
+
+.locate-btn[data-state='locating'] {
+  color: var(--tour-locate);
+}
+
+.locate-btn[data-state='locating'] .locate-icon {
+  animation: locate-pulse 1.1s ease-in-out infinite;
+}
+
+.locate-btn[data-state='following'] {
+  background: var(--tour-locate);
+  border-color: var(--tour-locate);
+  color: #fff;
+}
+
+.locate-btn[data-state='tracking'] {
+  color: var(--tour-locate);
+  border-color: var(--tour-locate);
+}
+
+@keyframes locate-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .locate-btn[data-state='locating'] .locate-icon {
+    animation: none;
+  }
+}
+
+.locate-toast {
+  position: fixed;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 30;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: max-content;
+  max-width: min(420px, calc(100vw - 28px));
+  padding: 10px 10px 10px 14px;
+  background: var(--tour-surface-strong);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border: 1px solid var(--tour-border);
+  border-left: 4px solid var(--tour-locate);
+  border-radius: 12px;
+  box-shadow: 0 12px 30px rgba(24, 28, 32, 0.2);
+}
+
+.locate-toast-text {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.4;
+  color: var(--tour-ink);
+}
+
+.locate-toast-close {
+  appearance: none;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  margin: -3px 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--tour-ink-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.locate-toast-close:hover {
+  background: rgba(34, 38, 41, 0.08);
+}
+
+.current-trail {
+  pointer-events: none;
+  max-width: 100%;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 14px 6px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--tour-border);
+  background: var(--tour-surface-strong);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--tour-shadow);
+  color: var(--tour-ink);
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.current-trail[hidden] {
+  display: none;
+}
+
+.current-trail-dot {
+  flex-shrink: 0;
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--trail-color, transparent);
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9);
+}
+
+.current-trail[data-kind='off'] .current-trail-dot,
+.current-trail[data-kind='approximate'] .current-trail-dot {
+  border: 2px solid var(--tour-ink-muted);
+  box-shadow: none;
+}
+
+.current-trail-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.current-trail[data-kind='off'] .current-trail-text,
+.current-trail[data-kind='approximate'] .current-trail-text {
+  color: var(--tour-ink-muted);
+  font-weight: 650;
+}
+
+.current-trail-level {
+  margin-left: 6px;
+  font-size: 12px;
+  font-weight: 650;
+  color: var(--tour-ink-muted);
+}
+
 .controls-hint {
   font-size: 11px;
   font-weight: 600;
@@ -676,6 +860,17 @@ body,
   }
   .scrubber-label {
     display: none;
+  }
+  .locate-btn {
+    width: 36px;
+    padding: 0;
+    justify-content: center;
+  }
+  .locate-label {
+    display: none;
+  }
+  .locate-toast {
+    top: calc(82px + env(safe-area-inset-top, 0px));
   }
   .controls-hint {
     display: none;

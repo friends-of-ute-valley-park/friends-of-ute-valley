@@ -1,14 +1,17 @@
 import * as THREE from 'three';
 import { decodePackedWorld } from './binaryLoader';
-import { createHud } from './hud';
+import { createHud, type CurrentTrailDisplay, type LocateButtonState } from './hud';
 import { buildLandmarks } from './landmarks';
 import { buildLivingWorld } from './living';
+import { ACCURACY_OUTLINE_M, PARK_BUFFER_M, browserLocationSource, createLocateController, isWithinParkArea, parseFakeGps, type LocateFix } from './locate';
 import { createTerrainSampler } from './projection';
 import { buildProps } from './props';
 import { buildTerrain } from './terrain';
 import { createTourRig, type CameraMode, type CameraSnapshot } from './tourRig';
 import { buildTrails, type MarkerInfo } from './trails';
 import type { TrailFeatureCollection, TrailheadInfo, WorldLayerHandle } from './types';
+import { createUserMarker } from './userMarker';
+import { createTrailMatcher } from './currentTrail';
 
 export interface TourBenchMetrics {
   fetchMs: number;
@@ -46,6 +49,10 @@ interface TourDebugApi {
   selectTrailByName: (name: string | null) => string | null;
   getCameraSnapshot: () => CameraSnapshot;
   projectWorldPoint: (x: number, y: number, z: number) => ScreenProjection;
+  findMe: () => void;
+  getLocateState: () => LocateButtonState;
+  /** Only with ?fakeGps=…: move the fake device. */
+  pushFakeLocation?: (lat: number, lon: number, accuracy?: number) => void;
 }
 
 declare global {
@@ -81,6 +88,11 @@ async function fetchBinary(url: string): Promise<ArrayBuffer> {
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Failed to load ${url}: HTTP ${res.status}`);
   return res.arrayBuffer();
+}
+
+function isAppleTouchDevice(): boolean {
+  const ua = navigator.userAgent;
+  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1);
 }
 
 function readMarkerInfo(obj: THREE.Object3D): MarkerInfo | null {
@@ -357,6 +369,77 @@ export async function bootTour3D(): Promise<void> {
   let selectedMarkerId: string | null = null;
   let pausedByMarker = false;
 
+  // Find Me: device location → hiker + pin on the map. Position never leaves the browser.
+  const userMarker = createUserMarker(surfaceSampler.getHeight);
+  scene.add(userMarker.group);
+  const parkPolygons = world.osm.parkPolygons.filter((poly) => poly.length >= 4);
+  const fakeGps = parseFakeGps(new URLSearchParams(window.location.search).get('fakeGps'));
+  const realGps = 'geolocation' in navigator && window.isSecureContext ? browserLocationSource(navigator.geolocation) : null;
+  let lastFix: LocateFix | null = null;
+  const trailMatcher = createTrailMatcher(trailPaths);
+  let currentTrailKey = '';
+  // Only touch the readout when it changes, so its live region announces each new trail once.
+  function showCurrentTrail(display: CurrentTrailDisplay | null): void {
+    const key = display ? (display.kind === 'on' ? `on:${display.name}` : display.kind) : '';
+    if (key === currentTrailKey) return;
+    currentTrailKey = key;
+    hud.setCurrentTrail(display);
+  }
+  let locateButtonState: LocateButtonState = 'idle';
+
+  const locator = createLocateController({
+    source: fakeGps ?? realGps,
+    toWorld: (lat, lon) => sampler.latLonToWorld(lat, lon),
+    isSupportedArea: (x, z, extraM = 0) => isWithinParkArea(x, z, parkPolygons, PARK_BUFFER_M + extraM),
+    deniedMessage: isAppleTouchDevice()
+      ? 'Location access is blocked. Turn on Settings › Privacy & Security › Location Services and allow your browser (Safari Websites for Safari), then tap Find me again.'
+      : 'Location access is blocked for this site. Allow it from the site settings next to the address bar, then tap Find me again.',
+    onStatus: (status) => {
+      if (status === 'idle') {
+        lastFix = null;
+        trailMatcher.reset();
+        showCurrentTrail(null);
+        userMarker.hide();
+        tourRig.clearFollowTarget();
+      }
+    },
+    onFix: (fix) => {
+      const first = lastFix === null;
+      lastFix = fix;
+      userMarker.setFix(fix);
+      if (fix.accuracy > ACCURACY_OUTLINE_M) {
+        showCurrentTrail({ kind: 'approximate' });
+      } else {
+        const trail = trailMatcher.match(fix.x, fix.z, fix.accuracy);
+        showCurrentTrail(trail ? { kind: 'on', name: trail.name, difficulty: trail.difficulty } : { kind: 'off' });
+      }
+      if (first) {
+        pausedByMarker = false;
+        tourRig.flyToPoint(fix.x, fix.z);
+        requestAnimationFrame(syncCameraFov);
+      }
+    },
+    onNotice: (notice) => hud.showLocateNotice(notice?.message ?? null, notice?.sticky ?? false),
+  });
+
+  function onLocatePressed(): void {
+    const status = locator.getStatus();
+    if (status === 'idle') {
+      locator.start();
+    } else if (status === 'locating' || tourRig.isFollowing()) {
+      locator.stop();
+    } else if (lastFix) {
+      tourRig.flyToPoint(lastFix.x, lastFix.z);
+      requestAnimationFrame(syncCameraFov);
+    }
+  }
+
+  // Browsers throttle or drop location watches in background tabs; restart cleanly on return.
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) locator.suspend();
+    else locator.resume();
+  });
+
   function dismissMarkerSelection(): void {
     selectedMarkerId = null;
     trails.setSelectedMarkerId(null);
@@ -389,6 +472,7 @@ export async function bootTour3D(): Promise<void> {
     onZoomOut: () => tourRig.adjustZoom(0.16),
     onResetNorth: () => tourRig.resetNorth(),
     onCloseMarker: () => dismissMarkerSelection(),
+    onLocate: () => onLocatePressed(),
   });
   syncCameraFov();
 
@@ -512,6 +596,9 @@ export async function bootTour3D(): Promise<void> {
         visible: projTmp.z >= -1 && projTmp.z <= 1,
       };
     },
+    findMe: () => onLocatePressed(),
+    getLocateState: () => locateButtonState,
+    pushFakeLocation: fakeGps ? (lat, lon, accuracy) => fakeGps.push(lat, lon, accuracy) : undefined,
   };
 
   window.addEventListener('resize', () => {
@@ -564,6 +651,18 @@ export async function bootTour3D(): Promise<void> {
 
     for (const layer of allLayers) {
       layer.updateLive?.(dt, elapsed, wireframeOnly ? 0 : buildProgress);
+    }
+
+    userMarker.update(dt, elapsed, camera, window.innerHeight);
+    if (userMarker.isVisible() && tourRig.isFollowing()) {
+      const p = userMarker.getPosition();
+      tourRig.setFollowTarget(p.x, p.z);
+    }
+    const locateStatus = locator.getStatus();
+    const nextLocateState: LocateButtonState = locateStatus === 'idle' ? 'idle' : locateStatus === 'locating' ? 'locating' : tourRig.isFollowing() ? 'following' : 'tracking';
+    if (nextLocateState !== locateButtonState) {
+      locateButtonState = nextLocateState;
+      hud.setLocateState(nextLocateState);
     }
 
     const phaseLabel = buildProgress < 0.1 ? 'Loading blueprint' : buildProgress < 0.45 ? 'Shaping valley' : 'Building world';
