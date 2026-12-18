@@ -44,7 +44,8 @@ export interface ArchPlacement {
   angle: number;
 }
 
-export const UTE_ARCH_COORDS = { lat: 38.919744, lon: -104.856809 } as const;
+// 38°55'06.0"N 104°51'08.5"W
+export const UTE_ARCH_COORDS = { lat: 38.918333, lon: -104.852361 } as const;
 
 export function resolveUteArchPlacement(sampler: ElevationSampler, trailPaths: ReadonlyArray<{ readonly points: readonly THREE.Vector3[] }>): ArchPlacement {
   const [archX, archZ] = sampler.latLonToWorld(UTE_ARCH_COORDS.lat, UTE_ARCH_COORDS.lon);
@@ -1629,7 +1630,7 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     );
     const baseW = isLandmark ? 78 : 70;
     const baseH = isLandmark ? 53 : 48;
-    const baseY = isLandmark ? 28 : 16;
+    const baseY = isLandmark ? 22 : 16;
     // Pivot directly at bottom pointer tip so the vertical stem meets the tip with zero parallax offset!
     sprite.center.set(0.5, 0.05);
     sprite.scale.set(baseW, baseH, 1);
