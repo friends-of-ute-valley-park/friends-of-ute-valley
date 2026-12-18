@@ -79,7 +79,8 @@ type Attach = (parent: THREE.Object3D, part: Part | THREE.BufferGeometry, x?: nu
 function makeAttach(material: THREE.Material): Attach {
   return (parent, part, x = 0, y = 0, z = 0) => {
     const mesh = new THREE.Mesh(part instanceof Part ? part.geometry() : part, material);
-    mesh.castShadow = true;
+    // Tiny living actors are < 1–2 shadow texels (2.69 m/texel); skip shadow casting to allow static shadow baking.
+    mesh.castShadow = false;
     mesh.position.set(x, y, z);
     parent.add(mesh);
     return mesh;
@@ -448,32 +449,84 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
     ],
   ];
 
-  // Pre-build a fast spatial checker so every deer's ENTIRE roaming ellipse stays strictly inside the park and clear of trails & pine crowns!
+  // Spatial hash grids so every deer's roaming ellipse stays strictly inside the park and clear of trails & pine crowns!
+  const trailSegCell = 32;
+  const trailSegGrid = new Map<number, Array<{ ax: number; az: number; bx: number; bz: number }>>();
+  for (const tr of trails) {
+    const pts = tr.points;
+    for (let i = 1; i < pts.length; i++) {
+      const ax = pts[i - 1].x;
+      const az = pts[i - 1].z;
+      const bx = pts[i].x;
+      const bz = pts[i].z;
+      const seg = { ax, az, bx, bz };
+      const minCx = Math.floor(Math.min(ax, bx) / trailSegCell);
+      const maxCx = Math.floor(Math.max(ax, bx) / trailSegCell);
+      const minCz = Math.floor(Math.min(az, bz) / trailSegCell);
+      const maxCz = Math.floor(Math.max(az, bz) / trailSegCell);
+      for (let gx = minCx; gx <= maxCx; gx++) {
+        for (let gz = minCz; gz <= maxCz; gz++) {
+          const key = (gx + 1024) * 2048 + (gz + 1024);
+          let bucket = trailSegGrid.get(key);
+          if (!bucket) {
+            bucket = [];
+            trailSegGrid.set(key, bucket);
+          }
+          bucket.push(seg);
+        }
+      }
+    }
+  }
+
+  const propCell = 24;
+  const propGrid = new Map<number, PropObstacle[]>();
+  for (const ob of propObstacles) {
+    const key = (Math.floor(ob.x / propCell) + 1024) * 2048 + (Math.floor(ob.z / propCell) + 1024);
+    let bucket = propGrid.get(key);
+    if (!bucket) {
+      bucket = [];
+      propGrid.set(key, bucket);
+    }
+    bucket.push(ob);
+  }
+
   function pointNearAnyTrail(px: number, pz: number, clearance: number): boolean {
     const cSq = clearance * clearance;
-    for (const tr of trails) {
-      const pts = tr.points;
-      for (let i = 1; i < pts.length; i++) {
-        const ax = pts[i - 1].x;
-        const az = pts[i - 1].z;
-        const dx = pts[i].x - ax;
-        const dz = pts[i].z - az;
-        const lenSq = dx * dx + dz * dz;
-        const t = lenSq > 1e-4 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq)) : 0;
-        const qx = ax + dx * t;
-        const qz = az + dz * t;
-        if ((px - qx) ** 2 + (pz - qz) ** 2 < cSq) return true;
+    const gx0 = Math.floor(px / trailSegCell);
+    const gz0 = Math.floor(pz / trailSegCell);
+    for (let dxC = -1; dxC <= 1; dxC++) {
+      for (let dzC = -1; dzC <= 1; dzC++) {
+        const bucket = trailSegGrid.get((gx0 + dxC + 1024) * 2048 + (gz0 + dzC + 1024));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const s = bucket[i];
+          const dx = s.bx - s.ax;
+          const dz = s.bz - s.az;
+          const lenSq = dx * dx + dz * dz;
+          const t = lenSq > 1e-4 ? Math.max(0, Math.min(1, ((px - s.ax) * dx + (pz - s.az) * dz) / lenSq)) : 0;
+          const qx = s.ax + dx * t;
+          const qz = s.az + dz * t;
+          if ((px - qx) ** 2 + (pz - qz) ** 2 < cSq) return true;
+        }
       }
     }
     return false;
   }
 
   function pointNearAnyProp(px: number, pz: number): boolean {
-    for (const ob of propObstacles) {
-      // Account for extended grazing neck (~4.5m deer half-reach) against pines, rocks, AND scrub oak!
-      const margin = ob.kind === 'pine' ? 7.5 : 5.2;
-      const minD = ob.r + margin;
-      if ((px - ob.x) ** 2 + (pz - ob.z) ** 2 < minD * minD) return true;
+    const gx0 = Math.floor(px / propCell);
+    const gz0 = Math.floor(pz / propCell);
+    for (let dxC = -1; dxC <= 1; dxC++) {
+      for (let dzC = -1; dzC <= 1; dzC++) {
+        const bucket = propGrid.get((gx0 + dxC + 1024) * 2048 + (gz0 + dzC + 1024));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const ob = bucket[i];
+          const margin = ob.kind === 'pine' ? 7.5 : 5.2;
+          const minD = ob.r + margin;
+          if ((px - ob.x) ** 2 + (pz - ob.z) ** 2 < minD * minD) return true;
+        }
+      }
     }
     return false;
   }
@@ -523,9 +576,8 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
         if (shadowMesh) {
           const dx = Math.sin(root.rotation.y);
           const dz = Math.cos(root.rotation.y);
-          const slope = (u: number, v: number, span: number): number => Math.atan((sampler.getHeight(x + u, z + v) - sampler.getHeight(x - u, z - v)) / span);
-          shadowMesh.rotation.x = -slope(4 * dx, 4 * dz, 8);
-          shadowMesh.rotation.z = slope(2 * dz, -2 * dx, 4);
+          shadowMesh.rotation.x = -Math.atan((sampler.getHeight(x + 4 * dx, z + 4 * dz) - sampler.getHeight(x - 4 * dx, z - 4 * dz)) / 8);
+          shadowMesh.rotation.z = Math.atan((sampler.getHeight(x + 2 * dz, z - 2 * dx) - sampler.getHeight(x - 2 * dz, z + 2 * dx)) / 4);
         }
       });
       const model = new THREE.Group();

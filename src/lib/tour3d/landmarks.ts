@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { computeDropState, createRng, pointInPolygon } from './projection';
+import { computeDropStateInto, createRng, DropPhase, pointInPolygon } from './projection';
 import { alignSurfaces, drape, resolveUteArchPlacement, SurfaceBatch } from './trails';
-import type { OsmFeaturesData, TerrainSampler, TrailheadInfo, WorldLayerHandle, WorldPoint2D as Point } from './types';
+import type { DropState, OsmFeaturesData, TerrainSampler, TrailheadInfo, WorldLayerHandle, WorldPoint2D as Point } from './types';
 
 export const UTE_ARCH_POS = { x: -806.3, z: -360.5 };
 
@@ -135,7 +135,7 @@ function buildStreets(osm: OsmFeaturesData, sampler: TerrainSampler, surface: Su
   return roadPaths;
 }
 
-export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[], sampler: TerrainSampler, trailPaths: Array<{ points: THREE.Vector3[] }> = []): LandmarksHandle {
+export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[], sampler: TerrainSampler, trailPaths: Array<{ points: THREE.Vector3[] }> = [], lowPower = false): LandmarksHandle {
   const group = new THREE.Group();
   const surface = new SurfaceBatch();
   const roadPaths = buildStreets(osm, sampler, surface);
@@ -1000,11 +1000,12 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
   }
 
   const cube = new THREE.BoxGeometry();
-  const materials = new Map<number, THREE.MeshStandardMaterial>();
-  function getMat(color: number, roughness = 0.78): THREE.MeshStandardMaterial {
+  type LandmarkMaterial = THREE.MeshStandardMaterial | THREE.MeshLambertMaterial;
+  const materials = new Map<number, LandmarkMaterial>();
+  function getMat(color: number, roughness = 0.78): LandmarkMaterial {
     let m = materials.get(color);
     if (!m) {
-      m = new THREE.MeshStandardMaterial({ color, flatShading: true, roughness });
+      m = lowPower ? new THREE.MeshLambertMaterial({ color, flatShading: true }) : new THREE.MeshStandardMaterial({ color, flatShading: true, roughness });
       materials.set(color, m);
     }
     return m;
@@ -1158,8 +1159,11 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
   flatGeo.setAttribute('color', new THREE.Float32BufferAttribute(flatColors, 3));
   flatGeo.setIndex(flatIndices);
   flatGeo.computeVertexNormals();
-  const flatPavement = new THREE.Mesh(flatGeo, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide, transparent: true }));
-  flatPavement.castShadow = true;
+  const flatPavementMat = lowPower
+    ? new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide, transparent: true })
+    : new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, side: THREE.DoubleSide, transparent: true });
+  const flatPavement = new THREE.Mesh(flatGeo, flatPavementMat);
+  flatPavement.castShadow = false;
   flatPavement.receiveShadow = true;
   group.add(flatPavement);
 
@@ -1618,15 +1622,25 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     }
   }
 
-  const pavementMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    flatShading: true,
-    side: THREE.DoubleSide,
-    transparent: true,
-    polygonOffset: true,
-    polygonOffsetFactor: -0.5,
-    polygonOffsetUnits: -0.5,
-  });
+  const pavementMat = lowPower
+    ? new THREE.MeshLambertMaterial({
+        vertexColors: true,
+        flatShading: true,
+        side: THREE.DoubleSide,
+        transparent: true,
+        polygonOffset: true,
+        polygonOffsetFactor: -0.5,
+        polygonOffsetUnits: -0.5,
+      })
+    : new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        flatShading: true,
+        side: THREE.DoubleSide,
+        transparent: true,
+        polygonOffset: true,
+        polygonOffsetFactor: -0.5,
+        polygonOffsetUnits: -0.5,
+      });
   const pavement = new THREE.Mesh(surface.geometry(), pavementMat);
   pavement.receiveShadow = true;
   alignSurfaces([pavement], sampler);
@@ -1708,7 +1722,8 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
   hip.computeVertexNormals();
 
   function instances(geometry: THREE.BufferGeometry, palette: number[]): THREE.InstancedMesh {
-    const mesh = new THREE.InstancedMesh(geometry, new THREE.MeshStandardMaterial({ flatShading: true }), houses.length);
+    const mat = lowPower ? new THREE.MeshLambertMaterial({ flatShading: true }) : new THREE.MeshStandardMaterial({ flatShading: true });
+    const mesh = new THREE.InstancedMesh(geometry, mat, houses.length);
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
@@ -1725,29 +1740,54 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
   const walls = instances(cube, [0xf5e8d2, 0xe0d9ca, 0xc5d0d5, 0xdecaae]);
   const roofs = instances(hip, [0x697a8d, 0x5f5e61, 0xb57660, 0x907464, 0x7f8f7f]);
   const transform = new THREE.Object3D();
+  const dropScratch: DropState = { visible: false, yOffset: 0, scale: 0.001, landed: false };
+  const houseStates = new Uint8Array(houses.length);
   let settled = false;
+  let lastProgress = -1;
 
   function updateBuild(p: number): void {
     if (settled && p >= 0.99) return;
-    settled = p >= 0.99;
-    pavementMat.opacity = THREE.MathUtils.smoothstep(p, 0.22, 0.46);
-    pavement.visible = pavementMat.opacity > 0;
-    flatPavement.material.opacity = pavementMat.opacity;
+    const isReset = p < lastProgress;
+    lastProgress = p;
+    const nowSettled = p >= 0.99;
+    if (isReset) {
+      houseStates.fill(DropPhase.Hidden);
+      // SAFETY: THREE.InstancedMesh constructs instanceMatrix with new Float32Array(count * 16).
+      (walls.instanceMatrix.array as Float32Array).fill(0);
+      // SAFETY: THREE.InstancedMesh constructs instanceMatrix with new Float32Array(count * 16).
+      (roofs.instanceMatrix.array as Float32Array).fill(0);
+      walls.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      roofs.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      walls.instanceMatrix.needsUpdate = roofs.instanceMatrix.needsUpdate = true;
+    }
+    settled = nowSettled;
+    const pavOpacity = THREE.MathUtils.smoothstep(p, 0.22, 0.46);
+    pavementMat.opacity = pavOpacity;
+    pavementMat.transparent = pavOpacity < 0.999;
+    pavement.visible = pavOpacity > 0;
+    flatPavement.material.opacity = pavOpacity;
+    flatPavement.material.transparent = pavOpacity < 0.999;
     flatPavement.visible = pavement.visible;
     waterMat.opacity = THREE.MathUtils.smoothstep(p, 0.24, 0.5);
     waterMesh.visible = waterMat.opacity > 0;
-    for (const { object, y, start } of drops) {
-      const state = computeDropState(p, start, 0.15);
+    for (let i = 0; i < drops.length; i++) {
+      const { object, y, start } = drops[i];
+      const state = computeDropStateInto(p, start, 0.15, 140, dropScratch);
       object.visible = state.visible;
       object.position.y = y + state.yOffset;
       object.scale.setScalar(state.scale);
     }
     walls.visible = roofs.visible = p > 0.42;
     if (!walls.visible) return;
+    let dirty = false;
     for (let i = 0; i < houses.length; i++) {
+      const prevState = houseStates[i];
+      if (prevState === DropPhase.Landed) continue;
       const house = houses[i];
-      const { scale, yOffset, visible } = computeDropState(p, house.start, 0.14, house.drop);
-      const s = visible ? scale : 0;
+      const state = computeDropStateInto(p, house.start, 0.14, house.drop, dropScratch);
+      if (!state.visible && prevState === DropPhase.Hidden) continue;
+      const s = state.visible ? state.scale : 0;
+      const yOffset = state.yOffset;
       transform.rotation.y = -house.angle;
       transform.position.set(house.x, house.y + yOffset + (s * (house.h - 9)) / 2, house.z);
       transform.scale.set(house.w * s, (house.h + 9) * s, house.d * s);
@@ -1757,8 +1797,16 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
       transform.scale.set((house.w + 1.5) * s, 4 * s, (house.d + 1.5) * s);
       transform.updateMatrix();
       roofs.setMatrixAt(i, transform.matrix);
+      dirty = true;
+      houseStates[i] = state.landed ? DropPhase.Landed : state.visible ? DropPhase.Dropping : DropPhase.Hidden;
     }
-    walls.instanceMatrix.needsUpdate = roofs.instanceMatrix.needsUpdate = true;
+    if (dirty) {
+      walls.instanceMatrix.needsUpdate = roofs.instanceMatrix.needsUpdate = true;
+    }
+    if (nowSettled) {
+      walls.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+      roofs.instanceMatrix.setUsage(THREE.StaticDrawUsage);
+    }
   }
   updateBuild(0);
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { computeDropState, createRng } from './projection';
-import type { OsmBuilding, OsmRoad, TerrainSampler, WorldLayerHandle } from './types';
+import { computeDropStateInto, createRng, DropPhase } from './projection';
+import type { DropState, LandcoverSample, OsmBuilding, OsmRoad, TerrainSampler, WorldLayerHandle } from './types';
 
 export interface ParkingSpotInput {
   x: number;
@@ -245,7 +245,12 @@ function trailIndex(trails: Array<{ points: THREE.Vector3[] }>, parking: Parking
     for (let i = -span; i <= span; i++) {
       for (let j = -span; j <= span; j++) {
         const near = cells.get(key + i * 65536 + j);
-        if (near?.some((p) => (x - p.x) ** 2 + (z - p.z) ** 2 <= (p.radius + extraRadius) ** 2)) return true;
+        if (!near) continue;
+        for (let k = 0; k < near.length; k++) {
+          const p = near[k];
+          const lim = p.radius + extraRadius;
+          if ((x - p.x) ** 2 + (z - p.z) ** 2 <= lim * lim) return true;
+        }
       }
     }
     return false;
@@ -286,6 +291,7 @@ export function buildProps(
   avoidBoxes: AvoidBox[],
   roads: OsmRoad[] = [],
   buildings: OsmBuilding[] = [],
+  lowPower = false,
 ): PropsHandle {
   const group = new THREE.Group();
   const rng = createRng(5280);
@@ -296,16 +302,24 @@ export function buildProps(
     return { x, y, z, angle, size, startAt, height: range(110, 240), tint: rng() };
   }
 
-  const batches: Array<{ mesh: THREE.InstancedMesh; items: Placement[] }> = [];
+  const batches: Array<{ mesh: THREE.InstancedMesh; items: Placement[]; states: Uint8Array }> = [];
   const colTmp = new THREE.Color();
+  const foliageMat = lowPower ? new THREE.MeshLambertMaterial({ flatShading: true, vertexColors: false }) : new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: false });
+  if (!lowPower) {
+    foliageMat.onBeforeCompile = lightFoliage;
+    foliageMat.customProgramCacheKey = () => 'ute-foliage';
+  }
+  const mattePaletteMat = lowPower ? new THREE.MeshLambertMaterial({ flatShading: true, vertexColors: false }) : new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: false });
+  const matteVertexMat = lowPower ? new THREE.MeshLambertMaterial({ flatShading: true, vertexColors: true }) : new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: true });
 
   function batch(name: string, geometry: THREE.BufferGeometry, items: Placement[], palette?: string[]): void {
     if (!items.length) return;
-    const material = new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: !palette });
-    if (palette === pine || palette === sage) material.onBeforeCompile = lightFoliage;
+    const material = palette === pine || palette === sage ? foliageMat : palette ? mattePaletteMat : matteVertexMat;
     const mesh = new THREE.InstancedMesh(geometry, material, items.length);
     mesh.name = name;
-    mesh.castShadow = mesh.receiveShadow = true;
+    const isSubTexelShadow = name === 'Ponderosa trunks' || name.startsWith('Scrub');
+    mesh.castShadow = !isSubTexelShadow;
+    mesh.receiveShadow = !isSubTexelShadow;
     mesh.frustumCulled = false;
     if (palette) {
       for (let i = 0; i < items.length; i++) {
@@ -313,7 +327,7 @@ export function buildProps(
         mesh.setColorAt(i, colTmp);
       }
     }
-    batches.push({ mesh, items });
+    batches.push({ mesh, items, states: new Uint8Array(items.length) });
     group.add(mesh);
   }
 
@@ -361,6 +375,8 @@ export function buildProps(
     return false;
   }
 
+  const lcScratch: LandcoverSample = { isTurf: false, luma: 0.56, canopy: 0.15, scrub: 0.2, rock: 0.1 };
+
   function scatter(kind: 'pine' | 'yard' | 'oak' | 'rock', count: number): void {
     let remaining = count;
     for (let tries = 0; remaining > 0 && tries < 220000; tries++) {
@@ -377,7 +393,7 @@ export function buildProps(
       }
       if (inAvoid) continue;
 
-      const lc = sampler.sampleLandcover(x, z);
+      const lc = sampler.sampleLandcover(x, z, lcScratch);
       if (kind === 'rock') {
         const pinon = x >= -950 && x <= -680 && z >= 360 && z <= 620;
         const slope = sampler.getSlope(x, z);
@@ -501,24 +517,56 @@ export function buildProps(
   cloudMesh.castShadow = false;
   cloudMesh.receiveShadow = false;
   const transform = new THREE.Object3D();
+  const dropScratch: DropState = { visible: false, yOffset: 0, scale: 0.001, landed: false };
   let settled = false;
+  let lastProgress = -1;
 
   function updateBuild(progress: number): void {
     if (settled && progress >= 0.995) return;
+    const isReset = progress < lastProgress;
+    lastProgress = progress;
     settled = progress >= 0.995;
-    for (const { mesh, items } of batches) {
-      mesh.count = 0;
+    for (let b = 0; b < batches.length; b++) {
+      const { mesh, items, states } = batches[b];
+      if (isReset) {
+        states.fill(DropPhase.Hidden);
+        // SAFETY: THREE.InstancedMesh constructs instanceMatrix with new Float32Array(count * 16).
+        (mesh.instanceMatrix.array as Float32Array).fill(0);
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.count = 0;
+        if (progress <= 0) continue;
+      }
+      let dirty = false;
+      let maxVisible = 0;
       for (let i = 0; i < items.length; i++) {
+        const prevState = states[i];
+        if (prevState === DropPhase.Landed) {
+          maxVisible = i + 1;
+          continue;
+        }
         const p = items[i];
-        const state = computeDropState(progress, p.startAt, 0.135, p.height);
+        const state = computeDropStateInto(progress, p.startAt, 0.135, p.height, dropScratch);
+        if (!state.visible && prevState === DropPhase.Hidden) {
+          continue;
+        }
         transform.position.set(p.x, p.y + state.yOffset, p.z);
         transform.rotation.y = p.angle;
         transform.scale.copy(p.size).multiplyScalar(state.visible ? state.scale : 0);
         transform.updateMatrix();
         mesh.setMatrixAt(i, transform.matrix);
-        if (state.visible) mesh.count = i + 1;
+        dirty = true;
+        if (state.landed) {
+          states[i] = DropPhase.Landed;
+          maxVisible = i + 1;
+        } else if (state.visible) {
+          states[i] = DropPhase.Dropping;
+          maxVisible = i + 1;
+        } else {
+          states[i] = DropPhase.Hidden;
+        }
       }
-      mesh.instanceMatrix.needsUpdate = true;
+      mesh.count = maxVisible;
+      if (dirty) mesh.instanceMatrix.needsUpdate = true;
     }
   }
   updateBuild(0);

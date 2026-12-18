@@ -58,6 +58,37 @@ body,
   touch-action: none;
 }
 
+#wireframe-poster {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+  background: #faf9f5;
+  transition: opacity 220ms ease-out;
+}
+
+#wireframe-poster.is-hidden {
+  opacity: 0;
+}
+
+/* Disable costly multi-pass backdrop blur on weak/software GPUs to keep WebGL frames smooth. */
+.tour-low-gpu .brand-card,
+.tour-low-gpu .mode-toggle,
+.tour-low-gpu .pill-btn,
+.tour-low-gpu .trail-legend,
+.tour-low-gpu .compass-btn,
+.tour-low-gpu .marker-card,
+.tour-low-gpu .trailheads-panel,
+.tour-low-gpu .controls-bar,
+.tour-low-gpu .locate-toast,
+.tour-low-gpu .current-trail {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(252, 249, 242, 0.96);
+}
+
 .hud-top {
   position: fixed;
   top: 14px;
@@ -472,6 +503,7 @@ body,
   scroll-snap-type: x proximity;
   gap: 6px;
   padding: 2px 2px;
+  min-height: 38px;
   scrollbar-width: none;
   min-width: 0;
 }

@@ -141,7 +141,7 @@ export function createHud(stops: TourLandmarkStop[], callbacks: HudCallbacks): H
     compassBtn.hidden = mode !== 'free';
     hudBottomEl?.classList.toggle('is-free-roam', mode === 'free');
     if (mode === 'tour') {
-      hintEl.textContent = isTouchUi ? 'Drag to scrub · Pinch to zoom · Tap any marker' : 'Drag to scrub tour · Scroll to zoom · Tap any marker';
+      hintEl.textContent = isTouchUi ? 'Drag to scrub · Pinch to zoom · Tap any trail or marker' : 'Drag to scrub tour · Scroll to zoom · Click any trail or marker';
     } else {
       hintEl.textContent = isTouchUi ? '1-finger pan · Pinch zoom · Twist rotate · 2-finger ↑↓ tilt' : 'Drag to pan · Right-drag or Shift+drag to rotate · Scroll to zoom';
     }
@@ -188,27 +188,65 @@ export function createHud(stops: TourLandmarkStop[], callbacks: HudCallbacks): H
     callbacks.onScrubProgress(Number(scrubber.value) / 1000);
   });
 
+  type StatusDisplay = { kind: 'hidden' } | { kind: 'visible'; text: string };
+  let lastStatus: StatusDisplay | null = null;
+  let lastScrubberVal = -1;
+  let lastMode: CameraMode | null = null;
+  let lastAzimuthStr = '';
+  let lastCanZoomIn: boolean | null = null;
+  let lastCanZoomOut: boolean | null = null;
+  let lastPlayLabel = '';
+  let lastPlayActive: boolean | null = null;
+
   return {
     setLoadingState(phaseLabel: string, buildProgress: number) {
-      if (buildProgress >= 0.96) {
-        statusEl.classList.add('is-hidden');
-      } else {
-        statusEl.classList.remove('is-hidden');
-        statusEl.textContent = `${phaseLabel} · ${Math.round(buildProgress * 100)}%`;
+      const next: StatusDisplay = buildProgress >= 0.96 ? { kind: 'hidden' } : { kind: 'visible', text: `${phaseLabel} · ${Math.round(buildProgress * 100)}%` };
+      if (lastStatus?.kind === next.kind && (next.kind === 'hidden' || (lastStatus.kind === 'visible' && lastStatus.text === next.text))) {
+        return;
+      }
+      lastStatus = next;
+      statusEl.classList.toggle('is-hidden', next.kind === 'hidden');
+      if (next.kind === 'visible') {
+        statusEl.textContent = next.text;
       }
     },
     setTourState(progress: number, playing: boolean, mode: CameraMode, azimuthDeg: number, zoomLimits: ZoomLimits) {
       if (!isScrubbing) {
-        scrubber.value = String(Math.round(progress * 1000));
+        const nextVal = Math.round(progress * 1000);
+        if (nextVal !== lastScrubberVal) {
+          lastScrubberVal = nextVal;
+          scrubber.value = String(nextVal);
+        }
       }
-      applyModeUi(mode);
+      if (mode !== lastMode) {
+        lastMode = mode;
+        applyModeUi(mode);
+      }
       if (mode === 'free') {
-        compassDial.style.transform = `rotate(${azimuthDeg.toFixed(1)}deg)`;
+        const az = azimuthDeg.toFixed(1);
+        if (az !== lastAzimuthStr) {
+          lastAzimuthStr = az;
+          compassDial.style.transform = `rotate(${az}deg)`;
+        }
       }
-      zoomInBtn.disabled = !zoomLimits.canZoomIn;
-      zoomOutBtn.disabled = !zoomLimits.canZoomOut;
-      playBtn.textContent = mode === 'free' ? 'Resume Tour' : playing ? 'Pause' : 'Play';
-      playBtn.classList.toggle('is-active', mode === 'tour' && playing);
+      if (zoomLimits.canZoomIn !== lastCanZoomIn) {
+        lastCanZoomIn = zoomLimits.canZoomIn;
+        zoomInBtn.disabled = !zoomLimits.canZoomIn;
+      }
+      if (zoomLimits.canZoomOut !== lastCanZoomOut) {
+        lastCanZoomOut = zoomLimits.canZoomOut;
+        zoomOutBtn.disabled = !zoomLimits.canZoomOut;
+      }
+      const playLabel = mode === 'free' ? 'Resume Tour' : playing ? 'Pause' : 'Play';
+      if (playLabel !== lastPlayLabel) {
+        lastPlayLabel = playLabel;
+        playBtn.textContent = playLabel;
+      }
+      const playActive = mode === 'tour' && playing;
+      if (playActive !== lastPlayActive) {
+        lastPlayActive = playActive;
+        playBtn.classList.toggle('is-active', playActive);
+      }
 
       let closestId = stops[0]?.id ?? '';
       let minDist = Infinity;
@@ -220,13 +258,14 @@ export function createHud(stops: TourLandmarkStop[], callbacks: HudCallbacks): H
           closestId = s.id;
         }
       }
-      stopButtons.forEach((btn, id) => {
-        btn.classList.toggle('is-active', id === closestId);
-      });
       if (closestId !== lastClosestStopId) {
+        if (lastClosestStopId) {
+          stopButtons.get(lastClosestStopId)?.classList.remove('is-active');
+        }
+        const activeBtn = stopButtons.get(closestId);
+        activeBtn?.classList.add('is-active');
         lastClosestStopId = closestId;
         if (!stopsRowTouched && mode === 'tour') {
-          const activeBtn = stopButtons.get(closestId);
           activeBtn?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
         }
       }

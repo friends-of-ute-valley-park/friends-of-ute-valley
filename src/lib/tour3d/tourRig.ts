@@ -197,27 +197,29 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
   camPts = smoothClosedVec3(camPts, 6);
   lookPts = smoothClosedVec3(lookPts, 10);
 
-  // Restore full SE peninsula reach around Tech Center Trailhead (1808, 906) after Laplacian smoothing
-  // using a wide, hitch-free Gaussian arc so the continuous tour smoothly sweeps around the trailhead & cars!
+  // Restore full SE peninsula reach around Tech Center Trailhead (1808, 906) after Laplacian smoothing.
+  // Anchor on the control point nearest the SE apex and translate neighbors with a Gaussian offset
+  // (instead of lerping toward one point) so control-point spacing stays even with no cusp or hitch.
+  const seCamGoal = new THREE.Vector3(2310, sampler.getHeight(2310, 1480) + 520, 1480);
+  const seLookGoal = new THREE.Vector3(1750, sampler.getHeight(1750, 885) + 34, 885);
   let seApexIdx = 0;
   let seMinDist = Infinity;
   for (let i = 0; i < camPts.length; i++) {
-    const d = Math.hypot(camPts[i].x - 1808, camPts[i].z - 906);
+    const d = Math.hypot(camPts[i].x - seCamGoal.x, camPts[i].z - seCamGoal.z);
     if (d < seMinDist) {
       seMinDist = d;
       seApexIdx = i;
     }
   }
-  const seCamGoal = new THREE.Vector3(2310, sampler.getHeight(2310, 1480) + 520, 1480);
-  const seLookGoal = new THREE.Vector3(1750, sampler.getHeight(1750, 885) + 34, 885);
+  const seCamDelta = seCamGoal.clone().sub(camPts[seApexIdx]);
+  const seLookDelta = seLookGoal.clone().sub(lookPts[seApexIdx]);
   const nPts = camPts.length;
   for (let i = 0; i < nPts; i++) {
     const rawDiff = Math.abs(i - seApexIdx);
     const circDist = Math.min(rawDiff, nPts - rawDiff);
-    if (circDist > 8) continue;
-    const w = Math.exp(-((circDist / 3.4) ** 2));
-    camPts[i].lerp(seCamGoal, w * 0.92);
-    lookPts[i].lerp(seLookGoal, w * 0.95);
+    const w = Math.exp(-((circDist / 4.0) ** 2));
+    camPts[i].addScaledVector(seCamDelta, w);
+    lookPts[i].addScaledVector(seLookDelta, w);
   }
 
   const heroPos = new THREE.Vector2(920, -680);
@@ -371,6 +373,7 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
   let currentPitch = 0.0;
   let userScrubCooldown = 0;
   let activeStopFocusId: string | null = null;
+  let lastStopFocusId: string | null = null;
   let stopFocusBlend = 0;
   let introHoldRemaining = 1.6;
   let introBlend = 1.0;
@@ -810,10 +813,26 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
     outCam.set(cxPos, Math.max(sampler.getHeight(cxPos, czPos) + 55, outLook.y + Math.max(70, zoomHeight)), czPos);
   }
 
+  const portraitIntroOffset = new THREE.Vector3(240, 110, -140);
+  const zoomLimitsOut: ZoomLimits = { canZoomIn: true, canZoomOut: true };
+
   function applyTourCameraTransform(): void {
+    if (introBlend >= 0.999) {
+      const portrait = camera.aspect < 0.85;
+      if (portrait) {
+        finalCamPos.copy(introCamPos).add(portraitIntroOffset);
+      } else {
+        finalCamPos.copy(introCamPos);
+      }
+      lookPos.copy(introLookPos);
+      camera.position.copy(finalCamPos);
+      camera.lookAt(lookPos);
+      return;
+    }
     computeRailFrame(currentProgress, currentZoom, currentPitch, finalCamPos, lookPos);
-    if (activeStopFocusId && stopFocusBlend > 0.001) {
-      if (computeStopFrame(activeStopFocusId, currentZoom, currentPitch, stopCamPos, stopLookPos)) {
+    const focusId = activeStopFocusId ?? lastStopFocusId;
+    if (focusId && stopFocusBlend > 0.001) {
+      if (computeStopFrame(focusId, currentZoom, currentPitch, stopCamPos, stopLookPos)) {
         finalCamPos.lerp(stopCamPos, stopFocusBlend);
         lookPos.lerp(stopLookPos, stopFocusBlend);
       }
@@ -821,7 +840,7 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
     if (introBlend > 0.001) {
       const portrait = camera.aspect < 0.85;
       if (portrait) {
-        portraitIntroCam.copy(introCamPos).add(new THREE.Vector3(240, 110, -140));
+        portraitIntroCam.copy(introCamPos).add(portraitIntroOffset);
         finalCamPos.lerp(portraitIntroCam, introBlend);
       } else {
         finalCamPos.lerp(introCamPos, introBlend);
@@ -872,15 +891,13 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
   function getZoomLimits(): ZoomLimits {
     if (mode === 'free') {
       const dist = camera.position.distanceTo(orbit.target);
-      return {
-        canZoomIn: dist > orbit.minDistance + 4,
-        canZoomOut: dist < orbit.maxDistance - 12,
-      };
+      zoomLimitsOut.canZoomIn = dist > orbit.minDistance + 4;
+      zoomLimitsOut.canZoomOut = dist < orbit.maxDistance - 12;
+      return zoomLimitsOut;
     }
-    return {
-      canZoomIn: targetZoom > TOUR_MIN_ZOOM + 0.005,
-      canZoomOut: targetZoom < TOUR_MAX_ZOOM - 0.005,
-    };
+    zoomLimitsOut.canZoomIn = targetZoom > TOUR_MIN_ZOOM + 0.005;
+    zoomLimitsOut.canZoomOut = targetZoom < TOUR_MAX_ZOOM - 0.005;
+    return zoomLimitsOut;
   }
 
   function getAzimuthDeg(): number {
@@ -944,7 +961,10 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
     setProgress(t: number, immediate = false) {
       if (mode === 'free') setMode('tour');
       activeStopFocusId = null;
-      stopFocusBlend = 0;
+      if (immediate) {
+        stopFocusBlend = 0;
+        lastStopFocusId = null;
+      }
       introHoldRemaining = 0;
       introBlend = 0;
       targetProgress = wrap01(t);
@@ -974,6 +994,7 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
       targetZoom = isPortraitPhone() ? 0.74 : 1.0;
       targetPitch = 0.0;
       activeStopFocusId = stopId;
+      lastStopFocusId = stopId;
       userScrubCooldown = 4.5;
     },
     adjustZoom,
@@ -1136,6 +1157,10 @@ export function createTourRig(camera: THREE.PerspectiveCamera, domElement: HTMLE
       currentPitch += (targetPitch - currentPitch) * damp;
       const focusGoal = activeStopFocusId ? 1 : 0;
       stopFocusBlend += (focusGoal - stopFocusBlend) * damp;
+      if (!activeStopFocusId && stopFocusBlend <= 0.001) {
+        stopFocusBlend = 0;
+        lastStopFocusId = null;
+      }
 
       applyTourCameraTransform();
     },

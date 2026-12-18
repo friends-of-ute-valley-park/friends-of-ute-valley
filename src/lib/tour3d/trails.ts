@@ -1,6 +1,7 @@
 import * as THREE from 'three';
-import { computeDropState } from './projection';
-import type { OsmRoad, TerrainSampler, TrailFeatureCollection, TrailheadInfo, WorldLayerHandle, WorldPoint2D } from './types';
+import { computeDropStateInto } from './projection';
+import { createTrailPicker, type PickableTrail } from './trailPicker';
+import type { DropState, ElevationSampler, OsmRoad, TerrainSampler, TrailFeatureCollection, TrailheadInfo, WorldLayerHandle, WorldPoint2D } from './types';
 
 export interface TrailPath3D {
   id: string;
@@ -31,6 +32,8 @@ export interface TrailsHandle extends WorldLayerHandle {
   setColorMode(mode: 'scenic' | 'difficulty'): void;
   getTrailPaths3D(): TrailPath3D[];
   getInteractiveSprites(): THREE.Sprite[];
+  getTrailInfos(): MarkerInfo[];
+  pickTrail(screenX: number, screenY: number, viewportW: number, viewportH: number, camera: THREE.PerspectiveCamera, maxDistPx?: number): MarkerInfo | null;
   setSelectedMarkerId(id: string | null): void;
   syncCamera(camera: THREE.Camera): void;
 }
@@ -43,7 +46,7 @@ export interface ArchPlacement {
 
 export const UTE_ARCH_COORDS = { lat: 38.919744, lon: -104.856809 } as const;
 
-export function resolveUteArchPlacement(sampler: TerrainSampler, trailPaths: Array<{ points: THREE.Vector3[] }>): ArchPlacement {
+export function resolveUteArchPlacement(sampler: ElevationSampler, trailPaths: ReadonlyArray<{ readonly points: readonly THREE.Vector3[] }>): ArchPlacement {
   const [archX, archZ] = sampler.latLonToWorld(UTE_ARCH_COORDS.lat, UTE_ARCH_COORDS.lon);
   let bestStraightDistSq = Infinity;
   let straightPlacement: ArchPlacement | null = null;
@@ -339,7 +342,10 @@ function regularPoly(cx: number, cy: number, r: number, sides: number, offset = 
   return out;
 }
 
-function createTrailheadBadgeTexture(title: string): THREE.CanvasTexture {
+let cachedTrailheadBaseCanvas: HTMLCanvasElement | null = null;
+
+function getTrailheadBaseCanvas(): HTMLCanvasElement {
+  if (cachedTrailheadBaseCanvas) return cachedTrailheadBaseCanvas;
   const W = 512;
   const H = 560;
   const canvas = document.createElement('canvas');
@@ -766,6 +772,19 @@ function createTrailheadBadgeTexture(title: string): THREE.CanvasTexture {
   ctx.moveTo(90, 412);
   ctx.quadraticCurveTo(cx, 392, 422, 412);
   ctx.stroke();
+  cachedTrailheadBaseCanvas = canvas;
+  return canvas;
+}
+
+function createTrailheadBadgeTexture(title: string): THREE.CanvasTexture {
+  const base = getTrailheadBaseCanvas();
+  const canvas = document.createElement('canvas');
+  canvas.width = base.width;
+  canvas.height = base.height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Unable to acquire 2D context for trailhead badge');
+  ctx.drawImage(base, 0, 0);
+  const cx = canvas.width / 2;
 
   const shortTitle = title.replace(/ Park Trailhead$/i, ' Trailhead');
   ctx.textAlign = 'center';
@@ -914,23 +933,127 @@ interface RoadHit2D {
   pt: WorldPoint2D;
 }
 
-function closestPointOnSegment2D(px: number, pz: number, ax: number, az: number, bx: number, bz: number): ClosestHit2D {
-  const dx = bx - ax;
-  const dz = bz - az;
-  const lenSq = dx * dx + dz * dz;
-  const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq)) : 0;
-  const qx = ax + dx * t;
-  const qz = az + dz * t;
-  return { x: qx, z: qz, distSq: (px - qx) ** 2 + (pz - qz) ** 2 };
+function closestPointOnPolyline2D(px: number, pz: number, poly: WorldPoint2D[]): ClosestHit2D {
+  let bestX = px;
+  let bestZ = pz;
+  let bestDistSq = Infinity;
+  for (let i = 1; i < poly.length; i++) {
+    const ax = poly[i - 1][0];
+    const az = poly[i - 1][1];
+    const dx = poly[i][0] - ax;
+    const dz = poly[i][1] - az;
+    const lenSq = dx * dx + dz * dz;
+    const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / lenSq)) : 0;
+    const qx = ax + dx * t;
+    const qz = az + dz * t;
+    const distSq = (px - qx) ** 2 + (pz - qz) ** 2;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestX = qx;
+      bestZ = qz;
+    }
+  }
+  return { x: bestX, z: bestZ, distSq: bestDistSq };
 }
 
-function closestPointOnPolyline2D(px: number, pz: number, poly: WorldPoint2D[]): ClosestHit2D {
-  let best = { x: px, z: pz, distSq: Infinity };
-  for (let i = 1; i < poly.length; i++) {
-    const c = closestPointOnSegment2D(px, pz, poly[i - 1][0], poly[i - 1][1], poly[i][0], poly[i][1]);
-    if (c.distSq < best.distSq) best = c;
+interface Segment2D {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+}
+
+class SegmentGrid2D {
+  private readonly cellSize: number;
+  private readonly cells = new Map<number, Segment2D[]>();
+
+  constructor(polylines: WorldPoint2D[][], cellSize = 64) {
+    this.cellSize = cellSize;
+    const inv = 1 / cellSize;
+    for (let p = 0; p < polylines.length; p++) {
+      const poly = polylines[p];
+      for (let i = 1; i < poly.length; i++) {
+        const ax = poly[i - 1][0];
+        const az = poly[i - 1][1];
+        const bx = poly[i][0];
+        const bz = poly[i][1];
+        const seg: Segment2D = { ax, az, bx, bz };
+        const minCx = Math.floor(Math.min(ax, bx) * inv);
+        const maxCx = Math.floor(Math.max(ax, bx) * inv);
+        const minCz = Math.floor(Math.min(az, bz) * inv);
+        const maxCz = Math.floor(Math.max(az, bz) * inv);
+        for (let cx = minCx; cx <= maxCx; cx++) {
+          for (let cz = minCz; cz <= maxCz; cz++) {
+            const key = (cx + 1024) * 2048 + (cz + 1024);
+            let bucket = this.cells.get(key);
+            if (!bucket) {
+              bucket = [];
+              this.cells.set(key, bucket);
+            }
+            bucket.push(seg);
+          }
+        }
+      }
+    }
   }
-  return best;
+
+  nearestWithin(px: number, pz: number, maxDist: number): RoadHit2D {
+    const maxSq = maxDist * maxDist;
+    const span = Math.ceil(maxDist / this.cellSize);
+    const bcx = Math.floor(px / this.cellSize);
+    const bcz = Math.floor(pz / this.cellSize);
+    let bestDistSq = maxSq;
+    let bestX = px;
+    let bestZ = pz;
+    let hit = false;
+    for (let dxC = -span; dxC <= span; dxC++) {
+      for (let dzC = -span; dzC <= span; dzC++) {
+        const bucket = this.cells.get((bcx + dxC + 1024) * 2048 + (bcz + dzC + 1024));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const s = bucket[i];
+          const dx = s.bx - s.ax;
+          const dz = s.bz - s.az;
+          const lenSq = dx * dx + dz * dz;
+          const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((px - s.ax) * dx + (pz - s.az) * dz) / lenSq)) : 0;
+          const qx = s.ax + dx * t;
+          const qz = s.az + dz * t;
+          const dSq = (px - qx) ** 2 + (pz - qz) ** 2;
+          if (dSq <= bestDistSq) {
+            bestDistSq = dSq;
+            bestX = qx;
+            bestZ = qz;
+            hit = true;
+          }
+        }
+      }
+    }
+    return { hit, pt: [bestX, bestZ] };
+  }
+
+  hasWithin(px: number, pz: number, maxDist: number): boolean {
+    const maxSq = maxDist * maxDist;
+    const span = Math.ceil(maxDist / this.cellSize);
+    const bcx = Math.floor(px / this.cellSize);
+    const bcz = Math.floor(pz / this.cellSize);
+    for (let dxC = -span; dxC <= span; dxC++) {
+      for (let dzC = -span; dzC <= span; dzC++) {
+        const bucket = this.cells.get((bcx + dxC + 1024) * 2048 + (bcz + dzC + 1024));
+        if (!bucket) continue;
+        for (let i = 0; i < bucket.length; i++) {
+          const s = bucket[i];
+          const dx = s.bx - s.ax;
+          const dz = s.bz - s.az;
+          const lenSq = dx * dx + dz * dz;
+          const t = lenSq > 1e-6 ? Math.max(0, Math.min(1, ((px - s.ax) * dx + (pz - s.az) * dz) / lenSq)) : 0;
+          const qx = s.ax + dx * t;
+          const qz = s.az + dz * t;
+          if ((px - qx) ** 2 + (pz - qz) ** 2 <= maxSq) return true;
+        }
+      }
+    }
+    return false;
+  }
 }
 
 function addDashedBoundary(batch: SurfaceBatch, outline: WorldPoint2D[], sampler: TerrainSampler, isBlocked: (x: number, z: number) => boolean, dashLen = 18, gapLen = 14): void {
@@ -992,24 +1115,13 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     ['proline', 3],
   ]);
 
-  // Pre-collect non-path road polylines for endpoint snapping & boundary dash suppression
+  // Spatially indexed non-path road segments for fast endpoint snapping & boundary dash suppression
   const roadPolys: WorldPoint2D[][] = [];
   for (const r of roads) {
     if (r.kind !== 'path' && r.points.length >= 2) roadPolys.push(r.points);
   }
-  const nearAnyRoad = (x: number, z: number, dist: number): RoadHit2D => {
-    const maxSq = dist * dist;
-    let bestDistSq = Infinity;
-    let bestPt: WorldPoint2D = [x, z];
-    for (const poly of roadPolys) {
-      const c = closestPointOnPolyline2D(x, z, poly);
-      if (c.distSq < bestDistSq) {
-        bestDistSq = c.distSq;
-        bestPt = [c.x, c.z];
-      }
-    }
-    return { hit: bestDistSq <= maxSq, pt: bestPt };
-  };
+  const roadGrid = new SegmentGrid2D(roadPolys, 64);
+  const nearAnyRoad = (x: number, z: number, dist: number): RoadHit2D => roadGrid.nearestWithin(x, z, dist);
 
   // Pre-project all trails into world 2D so we can cleanly route around roundabouts, roads, lots, and T-junctions
   const rawTrailPolys: WorldPoint2D[][] = [];
@@ -1262,16 +1374,15 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
   ];
   const outline = sampler.getParkOutline();
   if (outline.length) {
+    const trailGrid = new SegmentGrid2D(rawTrailPolys, 64);
     const isBoundaryBlocked = (x: number, z: number): boolean => {
       // Clear South Rockrimmon roundabout, Sanborn campus road, & trailhead entrances/connectors
       if (Math.hypot(x - 1011, z - 187.2) < 23.5) return true;
       if (Math.hypot(x + 170, z - 643) < 16) return true;
       if (Math.hypot(x + 928, z - 592) < 14) return true;
       if (closestPointOnPolyline2D(x, z, sanbornCampusRoad).distSq <= 7.5 * 7.5) return true;
-      if (nearAnyRoad(x, z, 9.5).hit) return true;
-      for (const poly of rawTrailPolys) {
-        if (closestPointOnPolyline2D(x, z, poly).distSq <= 8.5 * 8.5) return true;
-      }
+      if (roadGrid.hasWithin(x, z, 9.5)) return true;
+      if (trailGrid.hasWithin(x, z, 8.5)) return true;
       return false;
     };
     addDashedBoundary(boundary, outline, sampler, isBoundaryBlocked, 18, 14);
@@ -1611,6 +1722,19 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     return built;
   }
 
+  function computePathsLengthMeters(matchingPaths: TrailPath3D[]): number {
+    let meters = 0;
+    for (const seg of matchingPaths) {
+      for (let i = 1; i < seg.points.length; i++) {
+        meters += seg.points[i].distanceTo(seg.points[i - 1]);
+      }
+    }
+    return meters;
+  }
+
+  const trailInfos: MarkerInfo[] = [];
+  const trailInfoByPathId = new Map<string, MarkerInfo>();
+
   for (let idx = 0; idx < featuredPatterns.length; idx++) {
     const { match, highlightMatch, displayName } = featuredPatterns[idx];
     const feat = trailsData.features.find((f) => match.test(f.properties.name));
@@ -1623,12 +1747,7 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
       if (segPattern.test(p.name)) matchingPaths.push(p);
     }
 
-    let meters = 0;
-    for (const seg of matchingPaths) {
-      for (let i = 1; i < seg.points.length; i++) {
-        meters += seg.points[i].distanceTo(seg.points[i - 1]);
-      }
-    }
+    const meters = computePathsLengthMeters(matchingPaths);
     const frac = displayName === 'High Arches' ? 0.74 : displayName === 'Rocky Top Loop' ? 0.38 : displayName === 'Winding Woods' ? 0.72 : 0.5;
     const midPt = pathObj.points[Math.floor(pathObj.points.length * frac)];
     const accent = diffHexByKey.get(feat.properties.difficulty) ?? '#3ca25f';
@@ -1640,26 +1759,67 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     });
 
     const cleanDiffLabel = normalizeDifficultyLabel(feat.properties.difficultyLabel, feat.properties.difficulty);
-    addMiniMarker(
-      {
-        id: markerId,
-        kind: 'trail',
-        title: displayName,
-        subtitle: cleanDiffLabel,
-        description: trailNotes.get(displayName) ?? 'Multi-use natural surface trail inside Ute Valley Park.',
-        difficulty: cleanDiffLabel,
-        difficultyColor: accent,
-        lengthMiles: Math.max(0.1, Math.round((meters / 1609.34) * 100) / 100),
-        condition: feat.properties.conditionLabel,
-        x: midPt.x,
-        z: midPt.z,
-      },
-      accent,
-      cleanDiffLabel,
-      idx,
-      false,
-    );
+    const info: MarkerInfo = {
+      id: markerId,
+      kind: 'trail',
+      title: displayName,
+      subtitle: cleanDiffLabel,
+      description: trailNotes.get(displayName) ?? 'Multi-use natural surface trail inside Ute Valley Park.',
+      difficulty: cleanDiffLabel,
+      difficultyColor: accent,
+      lengthMiles: Math.max(0.1, Math.round((meters / 1609.34) * 100) / 100),
+      condition: feat.properties.conditionLabel,
+      x: midPt.x,
+      z: midPt.z,
+    };
+    trailInfos.push(info);
+    for (const seg of matchingPaths) {
+      trailInfoByPathId.set(seg.id, info);
+    }
+    addMiniMarker(info, accent, cleanDiffLabel, idx, false);
   }
+
+  for (let idx = 0; idx < trailsData.features.length; idx++) {
+    const feat = trailsData.features[idx];
+    if (trailInfoByPathId.has(feat.id)) continue;
+    const pathObj = paths[idx];
+    if (!pathObj || pathObj.points.length < 2) continue;
+
+    const meters = computePathsLengthMeters([pathObj]);
+    const midPt = pathObj.points[Math.floor(pathObj.points.length * 0.5)];
+    const accent = diffHexByKey.get(feat.properties.difficulty) ?? '#7d8a68';
+    const markerId = `trail-${feat.id}`;
+    const cleanDiffLabel = normalizeDifficultyLabel(feat.properties.difficultyLabel, feat.properties.difficulty);
+    const defaultDesc = feat.properties.difficulty === 'access' ? 'Access road connecting into Ute Valley Park.' : 'Multi-use natural surface trail inside Ute Valley Park.';
+    const info: MarkerInfo = {
+      id: markerId,
+      kind: 'trail',
+      title: feat.properties.name,
+      subtitle: cleanDiffLabel,
+      description: trailNotes.get(feat.properties.name) ?? defaultDesc,
+      difficulty: cleanDiffLabel,
+      difficultyColor: accent,
+      lengthMiles: Math.max(0.01, Math.round((meters / 1609.34) * 100) / 100),
+      condition: feat.properties.conditionLabel,
+      x: midPt.x,
+      z: midPt.z,
+    };
+    trailHighlightSpecs.set(markerId, {
+      matchingPaths: [pathObj],
+      accentColor: new THREE.Color(accent).getHex(),
+    });
+    trailInfos.push(info);
+    trailInfoByPathId.set(feat.id, info);
+  }
+
+  const pickableTrails: PickableTrail<MarkerInfo>[] = [];
+  for (const pathObj of paths) {
+    const info = trailInfoByPathId.get(pathObj.id);
+    if (info && pathObj.points.length >= 2) {
+      pickableTrails.push({ value: info, points: pathObj.points, halfWidthM: 4.1 });
+    }
+  }
+  const trailPicker = createTrailPicker(pickableTrails, (x, z) => sampler.getHeight(x, z));
 
   const archPlacement = resolveUteArchPlacement(sampler, paths);
   addMiniMarker(
@@ -1692,18 +1852,27 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     }
   }
 
+  const dropScratch: DropState = { visible: false, yOffset: 0, scale: 0.001, landed: false };
+
   function updateBuild(p: number): void {
     const fade = THREE.MathUtils.smoothstep(p, 0.24, 0.64);
     for (let i = 0; i < ribbons.length; i++) {
       const mesh = ribbons[i];
       mesh.visible = fade > 0;
-      mesh.material.opacity = fade * (i === 2 ? 0.85 : 1);
+      const nextOpacity = fade * (i === 2 ? 0.85 : 1);
+      mesh.material.opacity = nextOpacity;
+      if (i !== 2) {
+        const shouldBeTransparent = nextOpacity < 0.999;
+        if (mesh.material.transparent !== shouldBeTransparent) {
+          mesh.material.transparent = shouldBeTransparent;
+        }
+      }
       const indexCount = mesh.geometry.index?.count ?? 0;
       const drawCount = fade >= 0.99 ? indexCount : 3 * Math.floor((indexCount * Math.min(1, fade * 1.15)) / 3);
       mesh.geometry.setDrawRange(0, drawCount);
     }
     for (const m of markers) {
-      const state = computeDropState(p, m.startAt, 0.14, 175);
+      const state = computeDropStateInto(p, m.startAt, 0.14, 175, dropScratch);
       m.anchor.visible = state.visible;
       m.anchor.position.y = m.groundY + state.yOffset;
       m.anchor.scale.setScalar(state.scale);
@@ -1737,24 +1906,34 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
           }
         }
         const baseTargetOpacity = hasTrailHighlight ? 0.55 : 1.0;
-        ribbons[0].material.opacity += (baseTargetOpacity - ribbons[0].material.opacity) * damp;
-        ribbons[1].material.opacity += (baseTargetOpacity - ribbons[1].material.opacity) * damp;
-        const pulse = 0.65 + 0.28 * Math.sin(elapsed * 4.2);
+        for (let i = 0; i < 2; i++) {
+          const mat = ribbons[i].material;
+          if (Math.abs(baseTargetOpacity - mat.opacity) > 0.002) {
+            mat.opacity += (baseTargetOpacity - mat.opacity) * damp;
+          } else {
+            mat.opacity = baseTargetOpacity;
+          }
+          const wantTransparent = mat.opacity < 0.999;
+          if (mat.transparent !== wantTransparent) mat.transparent = wantTransparent;
+        }
         if (hasTrailHighlight && selectedMarkerId !== null) {
           getOrBuildTrailHighlight(selectedMarkerId);
         }
-        trailHighlights.forEach((hl, id) => {
-          const active = id === selectedMarkerId;
-          hl.group.visible = active;
-          if (active) {
-            hl.coreMat.emissiveIntensity = pulse;
-            hl.haloMat.opacity = 0.8 + 0.16 * Math.sin(elapsed * 4.2);
+        if (trailHighlights.size > 0) {
+          const pulse = 0.65 + 0.28 * Math.sin(elapsed * 4.2);
+          for (const [id, hl] of trailHighlights) {
+            const active = id === selectedMarkerId;
+            hl.group.visible = active;
+            if (active) {
+              hl.coreMat.emissiveIntensity = pulse;
+              hl.haloMat.opacity = 0.8 + 0.16 * Math.sin(elapsed * 4.2);
+            }
           }
-        });
-      } else {
-        trailHighlights.forEach((hl) => {
+        }
+      } else if (trailHighlights.size > 0) {
+        for (const hl of trailHighlights.values()) {
           hl.group.visible = false;
-        });
+        }
       }
     },
     setColorMode(mode) {
@@ -1765,6 +1944,8 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     },
     getTrailPaths3D: () => paths,
     getInteractiveSprites: () => interactiveSprites,
+    getTrailInfos: () => trailInfos,
+    pickTrail: (screenX, screenY, viewportW, viewportH, camera, maxDistPx) => trailPicker.pick(screenX, screenY, viewportW, viewportH, camera, maxDistPx),
     setSelectedMarkerId(id) {
       selectedMarkerId = id;
     },
