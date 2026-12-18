@@ -119,7 +119,7 @@ export interface LandcoverSample {
   rock: number;
 }
 
-export interface TerrainSampler {
+export interface ElevationSampler {
   readonly baseElevation: number;
   readonly innerHalfW: number;
   readonly innerHalfD: number;
@@ -128,7 +128,10 @@ export interface TerrainSampler {
   getHeight(x: number, z: number): number;
   getSlope(x: number, z: number): number;
   getNormal(x: number, z: number): [number, number, number];
-  sampleLandcover(x: number, z: number): LandcoverSample;
+}
+
+export interface TerrainSampler extends ElevationSampler {
+  sampleLandcover(x: number, z: number, out?: LandcoverSample): LandcoverSample;
   isInsidePark(x: number, z: number): boolean;
   getParkOutline(): WorldPoint2D[];
 }

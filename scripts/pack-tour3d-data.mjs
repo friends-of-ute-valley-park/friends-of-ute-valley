@@ -6,6 +6,29 @@ const ROOT = process.cwd();
 const SRC_DATA_DIR = path.resolve(ROOT, process.argv[2] ?? 'data-raw/tour3d');
 const TRAILS_GEOJSON_PATH = path.join(ROOT, 'public/data/ute-valley-trails.geojson');
 const OUT_BIN_PATH = path.join(ROOT, 'public/data/tour3d-world.bin');
+const OUT_ELEV_GZ_PATH = path.join(ROOT, 'public/data/tour3d-elev.bin.gz');
+const OUT_REST_GZ_PATH = path.join(ROOT, 'public/data/tour3d-world-rest.bin.gz');
+
+function findElevationEndOffset(buffer) {
+  const dv = new DataView(buffer.buffer, buffer.byteOffset, buffer.byteLength);
+  let off = 28; // header: UVP3 (4) + version (2) + flags (2) + originLat (8) + originLon (8) + baseElevation (4)
+  for (let i = 0; i < 2; i++) {
+    const cols = dv.getUint16(off + 16, true);
+    const rows = dv.getUint16(off + 18, true);
+    off += 28 + cols * rows * 2;
+  }
+  return off;
+}
+
+async function writeSplitGzippedWorld(buffer) {
+  const splitOff = findElevationEndOffset(buffer);
+  const elevGz = gzipSync(buffer.subarray(0, splitOff), { level: 9 });
+  const restGz = gzipSync(buffer.subarray(splitOff), { level: 9 });
+  await Promise.all([writeFile(OUT_ELEV_GZ_PATH, elevGz), writeFile(OUT_REST_GZ_PATH, restGz)]);
+  console.log(
+    `Split gz: ${path.relative(ROOT, OUT_ELEV_GZ_PATH)} (${(elevGz.byteLength / 1024).toFixed(1)} KB) + ${path.relative(ROOT, OUT_REST_GZ_PATH)} (${(restGz.byteLength / 1024).toFixed(1)} KB)`,
+  );
+}
 
 const METERS_PER_DEG_LAT = 111132.92;
 const ROAD_KIND_LIST = ['residential', 'tertiary', 'secondary', 'primary', 'trunk', 'motorway', 'other'];
@@ -428,6 +451,11 @@ function packWorld(elevation, landcover, osm, trailsGeo) {
 }
 
 async function main() {
+  if (process.argv.includes('--split-only')) {
+    const buffer = await readFile(OUT_BIN_PATH);
+    await writeSplitGzippedWorld(buffer);
+    return;
+  }
   const [elevRaw, lcRaw, osmRaw, trailsRaw] = await Promise.all([
     readFile(path.join(SRC_DATA_DIR, 'elevation.json'), 'utf8'),
     readFile(path.join(SRC_DATA_DIR, 'landcover.json'), 'utf8'),
@@ -441,6 +469,7 @@ async function main() {
 
   const { buffer, stats } = packWorld(elevation, landcover, osm, trailsGeo);
   await writeFile(OUT_BIN_PATH, buffer);
+  await writeSplitGzippedWorld(buffer);
 
   const rawKB = buffer.byteLength / 1024;
   const gzKB = gzipSync(buffer, { level: 9 }).byteLength / 1024;

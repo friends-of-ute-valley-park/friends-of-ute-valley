@@ -1,4 +1,10 @@
-import type { DropState, ElevationData, ElevationGrid, LandcoverData, LandcoverSample, OsmFeaturesData, TerrainSampler, WorldPoint2D } from './types';
+import type { DropState, ElevationData, ElevationGrid, ElevationSampler, LandcoverData, LandcoverSample, OsmFeaturesData, TerrainSampler, WorldPoint2D } from './types';
+
+export const DropPhase = {
+  Hidden: 0,
+  Dropping: 1,
+  Landed: 2,
+} as const;
 
 export const ELEV_EXAG_INNER = 1.28;
 export const ELEV_EXAG_OUTER = 1.18;
@@ -47,30 +53,48 @@ export function polygonArea(poly: WorldPoint2D[]): number {
   return Math.abs(a) * 0.5;
 }
 
-export function createTerrainSampler(elevation: ElevationData, landcover: LandcoverData, osm: OsmFeaturesData): TerrainSampler {
+interface PolyBounds {
+  poly: WorldPoint2D[];
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+
+const DEFAULT_OUTLINE: WorldPoint2D[] = [
+  [-1450, -1450],
+  [-550, -1100],
+  [250, -450],
+  [1550, 150],
+  [1650, 750],
+  [550, 720],
+  [-850, 780],
+  [-1350, 450],
+];
+
+function computePolyBounds(poly: WorldPoint2D[]): PolyBounds {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (let i = 0; i < poly.length; i++) {
+    const x = poly[i][0];
+    const z = poly[i][1];
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
+  }
+  return { poly, minX, maxX, minZ, maxZ };
+}
+
+export function createElevationSampler(elevation: ElevationData): ElevationSampler {
   const metersPerDegLon = 111319.49 * Math.cos((elevation.originLat * Math.PI) / 180);
   const inner = elevation.inner;
   const outer = elevation.outer;
   const innerHalfW = inner.widthM / 2;
   const innerHalfD = inner.depthM / 2;
   const baseElevation = elevation.baseElevation;
-  const lumaCols = landcover.cols >> 1;
-
-  const validPolys: WorldPoint2D[][] = [];
-  for (const poly of osm.parkPolygons) {
-    if (poly.length >= 4) validPolys.push(poly);
-  }
-  validPolys.sort((a, b) => polygonArea(b) - polygonArea(a));
-  const primaryOutline: WorldPoint2D[] = validPolys[0] ?? [
-    [-1450, -1450],
-    [-550, -1100],
-    [250, -450],
-    [1550, 150],
-    [1650, 750],
-    [550, 720],
-    [-850, 780],
-    [-1350, 450],
-  ];
 
   function latLonToWorld(lat: number, lon: number): WorldPoint2D {
     return [(lon - elevation.originLon) * metersPerDegLon, (elevation.originLat - lat) * METERS_PER_DEG_LAT];
@@ -129,39 +153,6 @@ export function createTerrainSampler(elevation: ElevationData, landcover: Landco
     return [nx / len, ny / len, nz / len];
   }
 
-  function sampleLandcover(x: number, z: number): LandcoverSample {
-    const minX = landcover.centerX - landcover.widthM / 2;
-    const minZ = landcover.centerZ - landcover.depthM / 2;
-    const u = (x - minX) / landcover.widthM;
-    const v = (z - minZ) / landcover.depthM;
-    if (u < 0 || u > 1 || v < 0 || v > 1) {
-      return { isTurf: false, luma: 0.56, canopy: 0.15, scrub: 0.2, rock: 0.1 };
-    }
-    const c = Math.max(0, Math.min(landcover.cols - 1, Math.floor(u * landcover.cols)));
-    const r = Math.max(0, Math.min(landcover.rows - 1, Math.floor(v * landcover.rows)));
-    const idx = r * landcover.cols + c;
-    const lumaIdx = (r >> 1) * lumaCols + (c >> 1);
-    return {
-      isTurf: (landcover.turfBits[idx >> 3] & (1 << (idx & 7))) !== 0,
-      luma: landcover.lumaHalf[lumaIdx] / 15,
-      canopy: landcover.canopy[idx] / 100,
-      scrub: landcover.scrub[idx] / 100,
-      rock: landcover.rock[idx] / 100,
-    };
-  }
-
-  function isInsidePark(x: number, z: number): boolean {
-    for (const poly of validPolys) {
-      if (pointInPolygon(x, z, poly)) return true;
-    }
-    if (validPolys.length === 0) return pointInPolygon(x, z, primaryOutline);
-    return false;
-  }
-
-  function getParkOutline(): WorldPoint2D[] {
-    return primaryOutline;
-  }
-
   return {
     baseElevation,
     innerHalfW,
@@ -171,6 +162,63 @@ export function createTerrainSampler(elevation: ElevationData, landcover: Landco
     getHeight,
     getSlope,
     getNormal,
+  };
+}
+
+export function createTerrainSampler(elevation: ElevationData, landcover: LandcoverData, osm: OsmFeaturesData): TerrainSampler {
+  const elevSampler = createElevationSampler(elevation);
+  const lumaCols = landcover.cols >> 1;
+
+  const validPolys: WorldPoint2D[][] = [];
+  for (const poly of osm.parkPolygons) {
+    if (poly.length >= 4) validPolys.push(poly);
+  }
+  validPolys.sort((a, b) => polygonArea(b) - polygonArea(a));
+  const primaryOutline: WorldPoint2D[] = validPolys[0] ?? DEFAULT_OUTLINE;
+  const polyBounds: PolyBounds[] = (validPolys.length > 0 ? validPolys : [primaryOutline]).map(computePolyBounds);
+
+  function sampleLandcover(x: number, z: number, out?: LandcoverSample): LandcoverSample {
+    const target = out ?? { isTurf: false, luma: 0.56, canopy: 0.15, scrub: 0.2, rock: 0.1 };
+    const minX = landcover.centerX - landcover.widthM / 2;
+    const minZ = landcover.centerZ - landcover.depthM / 2;
+    const u = (x - minX) / landcover.widthM;
+    const v = (z - minZ) / landcover.depthM;
+    if (u < 0 || u > 1 || v < 0 || v > 1) {
+      target.isTurf = false;
+      target.luma = 0.56;
+      target.canopy = 0.15;
+      target.scrub = 0.2;
+      target.rock = 0.1;
+      return target;
+    }
+    const c = Math.max(0, Math.min(landcover.cols - 1, Math.floor(u * landcover.cols)));
+    const r = Math.max(0, Math.min(landcover.rows - 1, Math.floor(v * landcover.rows)));
+    const idx = r * landcover.cols + c;
+    const lumaIdx = (r >> 1) * lumaCols + (c >> 1);
+    target.isTurf = (landcover.turfBits[idx >> 3] & (1 << (idx & 7))) !== 0;
+    target.luma = landcover.lumaHalf[lumaIdx] / 15;
+    target.canopy = landcover.canopy[idx] / 100;
+    target.scrub = landcover.scrub[idx] / 100;
+    target.rock = landcover.rock[idx] / 100;
+    return target;
+  }
+
+  function isInsidePark(x: number, z: number): boolean {
+    for (let i = 0; i < polyBounds.length; i++) {
+      const b = polyBounds[i];
+      if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ && pointInPolygon(x, z, b.poly)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function getParkOutline(): WorldPoint2D[] {
+    return primaryOutline;
+  }
+
+  return {
+    ...elevSampler,
     sampleLandcover,
     isInsidePark,
     getParkOutline,
@@ -187,23 +235,39 @@ export function createRng(seed: number): () => number {
   };
 }
 
-export function computeDropState(buildProgress: number, startAt: number, duration: number, dropHeight = 140): DropState {
+export function computeDropStateInto(buildProgress: number, startAt: number, duration: number, dropHeight: number, out: DropState): DropState {
   if (buildProgress <= startAt) {
-    return { visible: false, yOffset: dropHeight, scale: 0.001, landed: false };
+    out.visible = false;
+    out.yOffset = dropHeight;
+    out.scale = 0.001;
+    out.landed = false;
+    return out;
   }
   const t = Math.min(1, (buildProgress - startAt) / Math.max(0.001, duration));
   if (t >= 1) {
-    return { visible: true, yOffset: 0, scale: 1, landed: true };
+    out.visible = true;
+    out.yOffset = 0;
+    out.scale = 1;
+    out.landed = true;
+    return out;
   }
   const fallSplit = 0.74;
   if (t < fallSplit) {
     const f = t / fallSplit;
-    const yOffset = dropHeight * (1 - f * f);
-    const scale = 0.35 + 0.65 * Math.min(1, f * 1.45);
-    return { visible: true, yOffset, scale, landed: false };
+    out.visible = true;
+    out.yOffset = dropHeight * (1 - f * f);
+    out.scale = 0.35 + 0.65 * Math.min(1, f * 1.45);
+    out.landed = false;
+    return out;
   }
   const b = (t - fallSplit) / (1 - fallSplit);
-  const bounce = Math.sin(b * Math.PI) * (1 - b) * (dropHeight * 0.065);
-  const squash = 1 + Math.sin(b * Math.PI) * 0.09 * (1 - b);
-  return { visible: true, yOffset: bounce, scale: squash, landed: false };
+  out.visible = true;
+  out.yOffset = Math.sin(b * Math.PI) * (1 - b) * (dropHeight * 0.065);
+  out.scale = 1 + Math.sin(b * Math.PI) * 0.09 * (1 - b);
+  out.landed = false;
+  return out;
+}
+
+export function computeDropState(buildProgress: number, startAt: number, duration: number, dropHeight = 140): DropState {
+  return computeDropStateInto(buildProgress, startAt, duration, dropHeight, { visible: false, yOffset: dropHeight, scale: 0.001, landed: false });
 }

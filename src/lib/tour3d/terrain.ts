@@ -1,12 +1,23 @@
 import * as THREE from 'three';
 import { createRng } from './projection';
-import type { TerrainSampler, WorldLayerHandle } from './types';
+import type { ElevationSampler, LandcoverSample, TerrainSampler, WorldLayerHandle } from './types';
 
 export interface TerrainHandle extends WorldLayerHandle {
   group: THREE.Group;
   setReveal(value: number): void;
   getSurfaceHeight(x: number, z: number): number;
+  hydrateColors(sampler: TerrainSampler): void;
 }
+
+export interface TerrainBuildOptions {
+  lowPower?: boolean;
+}
+
+export interface DeferredTerrainBuildOptions extends TerrainBuildOptions {
+  deferColors: true;
+}
+
+type TerrainMaterial = THREE.MeshStandardMaterial | THREE.MeshLambertMaterial;
 
 interface FacetMeshOptions {
   centerX: number;
@@ -16,11 +27,18 @@ interface FacetMeshOptions {
   cols: number;
   rows: number;
   jitterFrac: number;
-  sampler: TerrainSampler;
+  sampler: ElevationSampler;
   isOuter: boolean;
   cutoutHalfW?: number;
   cutoutHalfD?: number;
   seed: number;
+}
+
+interface BuiltFacetTerrain {
+  geometry: THREE.BufferGeometry;
+  positions: Float32Array;
+  colors: Float32Array;
+  colorAttr: THREE.BufferAttribute;
 }
 
 // Hoisted palette constants & scratch colors (eliminates ~900,000 Color allocations during boot!)
@@ -47,6 +65,7 @@ const PARK_TURF = new THREE.Color('#87a465');
 const SCRATCH_A = new THREE.Color();
 const SCRATCH_B = new THREE.Color();
 const SCRATCH_HSL = { h: 0, s: 0, l: 0 };
+const SCRATCH_LC: LandcoverSample = { isTurf: false, luma: 0.56, canopy: 0.15, scrub: 0.2, rock: 0.1 };
 
 function hash2D(x: number, z: number): number {
   const s = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
@@ -98,7 +117,7 @@ function computeFacetColor(cx: number, cz: number, y: number, slope: number, ny:
     return;
   }
 
-  const lc = sampler.sampleLandcover(cx, cz);
+  const lc = sampler.sampleLandcover(cx, cz, SCRATCH_LC);
   const insidePark = sampler.isInsidePark(cx, cz);
 
   const hogbackLineDist = Math.abs((cx + 520) * 0.88 - (cz + 180) * 0.47);
@@ -156,7 +175,7 @@ function computeFacetColor(cx: number, cz: number, y: number, slope: number, ny:
   }
 }
 
-function buildFacetedTerrainGeometry(opts: FacetMeshOptions): THREE.BufferGeometry {
+function buildFacetedTerrainGeometry(opts: FacetMeshOptions): BuiltFacetTerrain {
   const { centerX, centerZ, widthM, depthM, cols, rows, jitterFrac, sampler, isOuter, cutoutHalfW, cutoutHalfD, seed } = opts;
   const rng = createRng(seed);
 
@@ -203,8 +222,6 @@ function buildFacetedTerrainGeometry(opts: FacetMeshOptions): THREE.BufferGeomet
   const reveals = new Float32Array(maxTris * 3);
   let triCount = 0;
 
-  const colorTmp = new THREE.Color();
-
   function emitTriangle(i0: number, i1: number, i2: number): void {
     const x0 = vx[i0];
     const y0 = vy[i0];
@@ -217,7 +234,6 @@ function buildFacetedTerrainGeometry(opts: FacetMeshOptions): THREE.BufferGeomet
     const z2 = vz[i2];
 
     const cx = (x0 + x1 + x2) / 3;
-    const cy = (y0 + y1 + y2) / 3;
     const cz = (z0 + z1 + z2) / 3;
 
     if (isOuter && cutoutHalfW !== undefined && cutoutHalfD !== undefined) {
@@ -227,21 +243,7 @@ function buildFacetedTerrainGeometry(opts: FacetMeshOptions): THREE.BufferGeomet
       }
     }
 
-    const abx = x1 - x0;
-    const aby = y1 - y0;
-    const abz = z1 - z0;
-    const acx = x2 - x0;
-    const acy = y2 - y0;
-    const acz = z2 - z0;
-    const nx = aby * acz - abz * acy;
-    const ny = abz * acx - abx * acz;
-    const nz = abx * acy - aby * acx;
-    const nLen = Math.hypot(nx, ny, nz) || 1;
-
-    const slope = sampler.getSlope(cx, cz);
     const facetJitter = hash2D(cx * 0.017, cz * 0.017);
-    computeFacetColor(cx, cz, cy, slope, Math.abs(ny / nLen), sampler, isOuter, facetJitter, colorTmp);
-
     const radialDist = Math.hypot(cx + 120, cz + 80);
     const waveNorm = isOuter ? 0.42 + Math.min(0.5, (radialDist - 2200) / 22000) : Math.min(0.46, radialDist / 3800);
     const organicNoise = smoothNoise2D(cx * 0.0009, cz * 0.0009) * 0.16 + facetJitter * 0.12;
@@ -257,19 +259,6 @@ function buildFacetedTerrainGeometry(opts: FacetMeshOptions): THREE.BufferGeomet
     positions[pOff + 6] = x2;
     positions[pOff + 7] = y2;
     positions[pOff + 8] = z2;
-
-    const cr = colorTmp.r;
-    const cg = colorTmp.g;
-    const cb = colorTmp.b;
-    colors[pOff] = cr;
-    colors[pOff + 1] = cg;
-    colors[pOff + 2] = cb;
-    colors[pOff + 3] = cr;
-    colors[pOff + 4] = cg;
-    colors[pOff + 5] = cb;
-    colors[pOff + 6] = cr;
-    colors[pOff + 7] = cg;
-    colors[pOff + 8] = cb;
 
     barycentrics[pOff] = 1;
     barycentrics[pOff + 4] = 1;
@@ -299,29 +288,84 @@ function buildFacetedTerrainGeometry(opts: FacetMeshOptions): THREE.BufferGeomet
     }
   }
 
-  const geo = new THREE.BufferGeometry();
+  const geometry = new THREE.BufferGeometry();
   const finalPositions = triCount === maxTris ? positions : positions.subarray(0, triCount * 9);
   const finalColors = triCount === maxTris ? colors : colors.subarray(0, triCount * 9);
   const finalBary = triCount === maxTris ? barycentrics : barycentrics.subarray(0, triCount * 9);
   const finalReveals = triCount === maxTris ? reveals : reveals.subarray(0, triCount * 3);
-  geo.setAttribute('position', new THREE.BufferAttribute(finalPositions, 3));
-  geo.setAttribute('color', new THREE.BufferAttribute(finalColors, 3));
-  geo.setAttribute('aBarycentric', new THREE.BufferAttribute(finalBary, 3));
-  geo.setAttribute('aFacetReveal', new THREE.BufferAttribute(finalReveals, 1));
-  geo.computeVertexNormals();
-  return geo;
+  const colorAttr = new THREE.BufferAttribute(finalColors, 3);
+  geometry.setAttribute('position', new THREE.BufferAttribute(finalPositions, 3));
+  geometry.setAttribute('color', colorAttr);
+  geometry.setAttribute('aBarycentric', new THREE.BufferAttribute(finalBary, 3));
+  geometry.setAttribute('aFacetReveal', new THREE.BufferAttribute(finalReveals, 1));
+  geometry.computeVertexNormals();
+  return { geometry, positions: finalPositions, colors: finalColors, colorAttr };
 }
 
-function createTerrainRevealMaterial(revealUniform: { value: number }, wireThickness: number, isOuter: boolean): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    flatShading: true,
-    roughness: isOuter ? 0.96 : 0.9,
-    metalness: 0.0,
-    polygonOffset: isOuter,
-    polygonOffsetFactor: isOuter ? 2 : 0,
-    polygonOffsetUnits: isOuter ? 2 : 0,
-  });
+function populateFacetColors(built: BuiltFacetTerrain, sampler: TerrainSampler, isOuter: boolean): void {
+  const pos = built.positions;
+  const col = built.colors;
+  const colorTmp = new THREE.Color();
+  for (let o = 0; o < pos.length; o += 9) {
+    const x0 = pos[o];
+    const y0 = pos[o + 1];
+    const z0 = pos[o + 2];
+    const x1 = pos[o + 3];
+    const y1 = pos[o + 4];
+    const z1 = pos[o + 5];
+    const x2 = pos[o + 6];
+    const y2 = pos[o + 7];
+    const z2 = pos[o + 8];
+    const cx = (x0 + x1 + x2) / 3;
+    const cy = (y0 + y1 + y2) / 3;
+    const cz = (z0 + z1 + z2) / 3;
+    const abx = x1 - x0;
+    const aby = y1 - y0;
+    const abz = z1 - z0;
+    const acx = x2 - x0;
+    const acy = y2 - y0;
+    const acz = z2 - z0;
+    const nx = aby * acz - abz * acy;
+    const ny = abz * acx - abx * acz;
+    const nz = abx * acy - aby * acx;
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+    const slope = sampler.getSlope(cx, cz);
+    const facetJitter = hash2D(cx * 0.017, cz * 0.017);
+    computeFacetColor(cx, cz, cy, slope, Math.abs(ny / nLen), sampler, isOuter, facetJitter, colorTmp);
+    const cr = colorTmp.r;
+    const cg = colorTmp.g;
+    const cb = colorTmp.b;
+    col[o] = cr;
+    col[o + 1] = cg;
+    col[o + 2] = cb;
+    col[o + 3] = cr;
+    col[o + 4] = cg;
+    col[o + 5] = cb;
+    col[o + 6] = cr;
+    col[o + 7] = cg;
+    col[o + 8] = cb;
+  }
+  built.colorAttr.needsUpdate = true;
+}
+
+function createTerrainRevealMaterial(revealUniform: { value: number }, wireThickness: number, isOuter: boolean, lowPower: boolean): TerrainMaterial {
+  const mat = lowPower
+    ? new THREE.MeshLambertMaterial({
+        vertexColors: true,
+        flatShading: true,
+        polygonOffset: isOuter,
+        polygonOffsetFactor: isOuter ? 2 : 0,
+        polygonOffsetUnits: isOuter ? 2 : 0,
+      })
+    : new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        flatShading: true,
+        roughness: isOuter ? 0.96 : 0.9,
+        metalness: 0.0,
+        polygonOffset: isOuter,
+        polygonOffsetFactor: isOuter ? 2 : 0,
+        polygonOffsetUnits: isOuter ? 2 : 0,
+      });
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uReveal = revealUniform;
@@ -384,43 +428,47 @@ if (shadedT < 0.999) {
       );
   };
 
-  mat.customProgramCacheKey = () => `ute-terrain-reveal-${isOuter ? 'outer' : 'inner'}`;
+  mat.customProgramCacheKey = () => (lowPower ? 'ute-terrain-reveal-lambert' : 'ute-terrain-reveal');
   return mat;
 }
 
-export function buildTerrain(sampler: TerrainSampler): TerrainHandle {
+export function buildTerrain(sampler: TerrainSampler, options?: TerrainBuildOptions): TerrainHandle;
+export function buildTerrain(sampler: ElevationSampler, options: DeferredTerrainBuildOptions): TerrainHandle;
+export function buildTerrain(sampler: TerrainSampler | ElevationSampler, options?: TerrainBuildOptions | DeferredTerrainBuildOptions): TerrainHandle {
+  const deferColors = options !== undefined && 'deferColors' in options && options.deferColors;
+  const lowPower = options?.lowPower ?? false;
+  const innerRes = lowPower ? 96 : 156;
+  const outerRes = lowPower ? 72 : 118;
   const group = new THREE.Group();
   group.name = 'terrain';
 
   const revealUniform = { value: 0 };
 
-  const innerGeo = buildFacetedTerrainGeometry({
+  const inner = buildFacetedTerrainGeometry({
     centerX: 0,
     centerZ: 0,
     widthM: 5200,
     depthM: 5200,
-    cols: 156,
-    rows: 156,
+    cols: innerRes,
+    rows: innerRes,
     jitterFrac: 0.24,
     sampler,
     isOuter: false,
     seed: 1337,
   });
-  const innerMat = createTerrainRevealMaterial(revealUniform, 1.15, false);
-  const innerMesh = new THREE.Mesh(innerGeo, innerMat);
+  const innerMat = createTerrainRevealMaterial(revealUniform, 1.15, false, lowPower);
+  const innerMesh = new THREE.Mesh(inner.geometry, innerMat);
   innerMesh.receiveShadow = true;
   innerMesh.castShadow = false;
   innerMesh.name = 'terrain-inner';
   group.add(innerMesh);
 
   // Zero-allocation numeric spatial hash + direct 2D barycentric intersection over inner terrain triangles
-  const posAttr = innerGeo.getAttribute('position');
-  const posArr = posAttr.array;
+  const posArr = inner.positions;
   const cellSize = 64;
   const triCells = new Map<number, number[]>();
 
-  for (let i = 0; i < posAttr.count; i += 3) {
-    const o = i * 3;
+  for (let o = 0; o < posArr.length; o += 9) {
     const x0 = posArr[o];
     const z0 = posArr[o + 2];
     const x1 = posArr[o + 3];
@@ -481,13 +529,13 @@ export function buildTerrain(sampler: TerrainSampler): TerrainHandle {
     return sampler.getHeight(x, z);
   }
 
-  const outerGeo = buildFacetedTerrainGeometry({
+  const outer = buildFacetedTerrainGeometry({
     centerX: -5500,
     centerZ: 0,
     widthM: 36000,
     depthM: 36000,
-    cols: 118,
-    rows: 118,
+    cols: outerRes,
+    rows: outerRes,
     jitterFrac: 0.22,
     sampler,
     isOuter: true,
@@ -495,17 +543,26 @@ export function buildTerrain(sampler: TerrainSampler): TerrainHandle {
     cutoutHalfD: 2560,
     seed: 7331,
   });
-  const outerMat = createTerrainRevealMaterial(revealUniform, 1.05, true);
-  const outerMesh = new THREE.Mesh(outerGeo, outerMat);
-  outerMesh.receiveShadow = true;
+  const outerMat = createTerrainRevealMaterial(revealUniform, 1.05, true, lowPower);
+  const outerMesh = new THREE.Mesh(outer.geometry, outerMat);
+  outerMesh.receiveShadow = false;
   outerMesh.name = 'terrain-outer';
   group.add(outerMesh);
+
+  if (!deferColors && 'sampleLandcover' in sampler) {
+    populateFacetColors(inner, sampler, false);
+    populateFacetColors(outer, sampler, true);
+  }
 
   let forcedWireframe = false;
 
   return {
     group,
     getSurfaceHeight,
+    hydrateColors(fullSampler: TerrainSampler) {
+      populateFacetColors(inner, fullSampler, false);
+      populateFacetColors(outer, fullSampler, true);
+    },
     setReveal(value: number) {
       revealUniform.value = forcedWireframe ? 0 : Math.max(0, Math.min(1, value));
     },

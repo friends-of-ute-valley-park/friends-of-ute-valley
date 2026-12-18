@@ -85,7 +85,12 @@ class BinaryReader {
   }
 }
 
-export function decodePackedWorld(buffer: ArrayBuffer): PackedWorldData {
+export interface DecodedElevation {
+  elevation: PackedWorldData['elevation'];
+  byteOffset: number;
+}
+
+export function decodeElevationOnly(buffer: ArrayBuffer): DecodedElevation {
   const r = new BinaryReader(buffer);
   const m0 = r.u8();
   const m1 = r.u8();
@@ -106,6 +111,16 @@ export function decodePackedWorld(buffer: ArrayBuffer): PackedWorldData {
 
   const inner = r.readElevationGrid();
   const outer = r.readElevationGrid();
+
+  return {
+    elevation: { originLat, originLon, baseElevation, inner, outer },
+    byteOffset: r.offset,
+  };
+}
+
+export function decodeWorldRest(elevation: PackedWorldData['elevation'], buffer: ArrayBuffer, startOffset = 0): PackedWorldData {
+  const r = new BinaryReader(buffer);
+  r.offset = startOffset;
 
   const lcCenterX = r.f32();
   const lcCenterZ = r.f32();
@@ -215,8 +230,13 @@ export function decodePackedWorld(buffer: ArrayBuffer): PackedWorldData {
   }
 
   return {
-    elevation: { originLat, originLon, baseElevation, inner, outer },
+    elevation,
     landcover,
     osm: { parkPolygons, roads, parkingLots, sportsFields, buildings },
   };
+}
+
+export function decodePackedWorld(buffer: ArrayBuffer): PackedWorldData {
+  const { elevation, byteOffset } = decodeElevationOnly(buffer);
+  return decodeWorldRest(elevation, buffer, byteOffset);
 }
