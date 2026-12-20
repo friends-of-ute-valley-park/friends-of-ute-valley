@@ -1392,13 +1392,14 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
   block(yJunc, 0xc28b52, 8.6, 0.62, 8.6, 0, 1.3, 0);
 
   // Ute Valley Stone Arch straddling over the nearest straight trail segment to 38°55'06.0"N 104°51'08.5"W.
-  // Modeled in world meters from the north side (+Z looking toward -Z):
-  //   -X = east/uphill (left in north view): pinched lower support + massive rounded mushroom boulder.
-  //   +X = west/downhill (right in north view): chunky drum pillar + overhanging brow + tall chimney turret.
+  // Geometry and pale Laramie sandstone palette follow both the north-side reference photo and the 3D Polycam scan:
+  //   -X = east/uphill (left in north view): pinched foot, rounded shoulder, massive flat-topped angular table boulder, and stepped rear crag/talus.
+  //   +X = west/downhill (right in north view): drum pillar with mid-height weathering waist, overhanging brow, and two-step tapered turret.
   // Safe ground clearances (trail casing is ±4.1m; parallel South trail near edge is ~+14.4m):
-  //   left pillar/outcrop x <= -4.8m, right pillar/brow x in [+4.8m, +13.8m].
+  //   left pillar/outcrop x <= -4.8m, right pillar/brow x in [+4.8m, +13.6m].
   const { x: archX, z: archZ, angle: archAngle } = resolveUteArchPlacement(sampler, trailPaths);
-  avoidBoxes.push({ minX: archX - 20, maxX: archX + 16, minZ: archZ - 14, maxZ: archZ + 14 });
+  const archFrame = frame(archX, archZ, archAngle);
+  avoidBoxes.push(bounds([archFrame(-22.5, -8.0), archFrame(14.5, -8.0), archFrame(14.5, 6.5), archFrame(-22.5, 6.5)]));
 
   const archBaseY = sampler.getHeight(archX, archZ);
   const archGroup = assembly(archX, archZ, archAngle, 0.44, archBaseY);
@@ -1429,6 +1430,12 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     /** 0 = flat-topped blocky cylinder, 1 = rounded pillowed sandstone dome/boulder. */
     roundTop?: number;
     roundBot?: number;
+    /** Radial pinch factor (0..0.4) creating a horizontal weathering groove/neck. */
+    waistPinch?: number;
+    /** Normalized height vy in [-1, 1] of the pinch center. */
+    waistY?: number;
+    /** 0..1 factor flattening vertices above vy > 0.42 into a crisp polygonal table. */
+    flatTop?: number;
     radialSegs?: number;
     heightSegs?: number;
     strata?: number;
@@ -1440,6 +1447,7 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     topHex?: number;
     seamHex?: number;
     stainHex?: number;
+    lichenHex?: number;
   }
 
   const archColTmp = new THREE.Color();
@@ -1447,6 +1455,7 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
   const archTopCol = new THREE.Color();
   const archSeamCol = new THREE.Color();
   const archStainCol = new THREE.Color();
+  const archLichenCol = new THREE.Color();
 
   function addSandstone(opts: SandstoneOpts): void {
     const radialSegs = opts.radialSegs ?? 10;
@@ -1455,6 +1464,9 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     const jag = opts.jag ?? 0.12;
     const roundTop = opts.roundTop ?? 0.55;
     const roundBot = opts.roundBot ?? 0.35;
+    const waistPinch = opts.waistPinch ?? 0;
+    const waistY = opts.waistY ?? 0;
+    const flatTop = opts.flatTop ?? 0;
     const blockRng = createRng(opts.seed);
 
     // Deterministic per-angle and per-strata tables so seam vertices (u=0 and u=1) stay stitched.
@@ -1466,7 +1478,7 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
       const t = r / heightSegs;
       const isCap = r === 0 || r === heightSegs;
       const ledge = Math.sin(t * Math.PI * (heightSegs + 0.6) + opts.seed * 0.7);
-      ringScale.push(isCap ? 0.94 : 1 + ledge * strata + (blockRng() - 0.5) * strata * 0.75);
+      ringScale.push(isCap ? THREE.MathUtils.lerp(0.94, 1.0, flatTop) : 1 + ledge * strata + (blockRng() - 0.5) * strata * 0.75);
       ringShiftY.push(isCap ? 0 : (blockRng() - 0.5) * 0.06);
     }
 
@@ -1484,6 +1496,9 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
       const roundAmt = vy >= 0 ? roundTop : roundBot;
       const profile = THREE.MathUtils.lerp(1, ellip, roundAmt * Math.abs(vy));
       let mult = ringScale[rIdx] * profile;
+      if (waistPinch > 0) {
+        mult *= 1 - waistPinch * Math.exp(-(((vy - waistY) * 3.1) ** 2));
+      }
       let ny = vy + ringShiftY[rIdx];
       if (radial > 1e-4) {
         const theta = Math.atan2(vz, vx);
@@ -1491,7 +1506,10 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
         const cellJitter = Math.sin(aIdx * 12.7 + rIdx * 31.3 + opts.seed) * jag;
         mult += (angleNoise[aIdx] * 0.55 + cellJitter * 0.55) * jag * profile;
       } else {
-        ny += vy > 0 ? 0.14 * roundTop : -0.06 * roundBot;
+        ny += vy > 0 ? 0.14 * roundTop * (1 - flatTop) : -0.06 * roundBot;
+      }
+      if (flatTop > 0 && vy > 0.42) {
+        ny = THREE.MathUtils.lerp(ny, 0.72 + (ny - 0.42) * 0.16, flatTop);
       }
       posAttr.setXYZ(i, vx * mult * opts.rx, ny * opts.ry, vz * mult * opts.rz);
     }
@@ -1503,10 +1521,11 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     const gPos = geo.getAttribute('position');
     const gNorm = geo.getAttribute('normal');
     const colors = new Float32Array(gPos.count * 3);
-    archBaseCol.setHex(opts.baseHex ?? 0xdec7a1);
-    archTopCol.setHex(opts.topHex ?? 0xf3e9d4);
-    archSeamCol.setHex(opts.seamHex ?? 0x7a6a55);
-    archStainCol.setHex(opts.stainHex ?? 0xc79558);
+    archBaseCol.setHex(opts.baseHex ?? 0xdccfb8);
+    archTopCol.setHex(opts.topHex ?? 0xf4eee0);
+    archSeamCol.setHex(opts.seamHex ?? 0x645d52);
+    archStainCol.setHex(opts.stainHex ?? 0xc8a36c);
+    archLichenCol.setHex(opts.lichenHex ?? 0x726e65);
 
     for (let i = 0; i < gPos.count; i += 3) {
       const cy = (gPos.getY(i) + gPos.getY(i + 1) + gPos.getY(i + 2)) / 3;
@@ -1523,8 +1542,13 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
       }
       // Warm ochre/rust iron-staining patches on vertical sandstone faces.
       const stain = Math.sin(cx * 0.85 + cz * 1.2 + cy * 0.65 + opts.seed);
-      if (stain > 0.45 && ny < 0.6) {
-        archColTmp.lerp(archStainCol, (stain - 0.45) * 0.85);
+      if (stain > 0.48 && ny < 0.6) {
+        archColTmp.lerp(archStainCol, (stain - 0.48) * 0.65);
+      }
+      // Subtle dark-gray weathering and lichen streaks on angled sandstone faces.
+      const lichen = Math.sin(cx * 1.15 - cz * 0.95 + cy * 0.4 + opts.seed * 1.3);
+      if (lichen > 0.56 && ny > -0.15 && ny < 0.78) {
+        archColTmp.lerp(archLichenCol, (lichen - 0.56) * 0.55);
       }
       const jitter = Math.sin(cx * 7.3 + cy * 13.1 + cz * 5.9 + opts.seed) * 0.025;
       const r = THREE.MathUtils.clamp(archColTmp.r + jitter, 0, 1);
@@ -1558,278 +1582,424 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     });
   }
 
-  // Right side (west / downhill, +X): stout drum pillar + flared grounded plinth + overhanging brow + iconic chimney turret.
+  // Zone 1 — Downhill / west pillar (+X): flared plinth, drum with mid-height waist, upper collar, overhanging brow, & two-step tapered turret.
   addGroundedSandstone({
     seed: 100,
-    x: 9.0,
-    z: 0.0,
-    topY: 1.4,
-    rx: 3.4,
-    rz: 3.1,
+    x: 8.8,
+    z: 0.1,
+    topY: 1.6,
+    rx: 3.3,
+    rz: 3.0,
     topTaper: 0.92,
     botTaper: 1.18,
     roundTop: 0.25,
     radialSegs: 9,
     heightSegs: 4,
     strata: 0.18,
-    baseHex: 0xc9b18c,
-    seamHex: 0x6f604e,
+    baseHex: 0xc9bca3,
+    seamHex: 0x5d564c,
   });
   addGroundedSandstone({
     seed: 101,
-    x: 8.9,
-    z: 0.0,
-    topY: 6.2,
-    rx: 3.2,
+    x: 8.8,
+    z: 0.05,
+    topY: 5.6,
+    rx: 3.15,
     rz: 2.8,
     topTaper: 0.96,
     botTaper: 1.08,
-    roundTop: 0.15,
+    roundTop: 0.12,
+    waistPinch: 0.11,
+    waistY: 0.2,
+    radialSegs: 9,
+    heightSegs: 5,
+    strata: 0.15,
+    jag: 0.16,
+    baseHex: 0xd3c6ae,
+    seamHex: 0x645c50,
+  });
+  addSandstone({
+    seed: 102,
+    x: 8.8,
+    y: 6.2,
+    z: 0.0,
+    rx: 3.35,
+    ry: 1.6,
+    rz: 2.9,
+    topTaper: 1.02,
+    botTaper: 1.0,
+    roundTop: 0.14,
+    roundBot: 0.14,
     radialSegs: 9,
     heightSegs: 4,
-    strata: 0.2,
-    jag: 0.18,
-    baseHex: 0xd4be99,
-    seamHex: 0x776855,
+    strata: 0.14,
+    jag: 0.15,
+    baseHex: 0xd9cdb6,
   });
-  // Massive wide overhanging upper shoulder/brow jutting west (stays inside x <= 13.8, clear of parallel trail at +14.4).
+  // Massive wide overhanging upper shoulder/brow jutting west (stays inside x <= 13.2, clear of parallel trail at +14.4).
   addSandstone({
     seed: 103,
-    x: 9.3,
-    y: 8.8,
+    x: 9.2,
+    y: 8.2,
     z: 0.05,
-    rx: 4.1,
-    ry: 2.4,
-    rz: 3.1,
+    rx: 4.0,
+    ry: 2.2,
+    rz: 3.15,
     topTaper: 0.92,
     botTaper: 1.04,
-    roundTop: 0.72,
-    roundBot: 0.42,
+    roundTop: 0.62,
+    roundBot: 0.26,
     radialSegs: 10,
     heightSegs: 5,
-    strata: 0.18,
-    jag: 0.2,
-    rotZ: -0.05,
-    baseHex: 0xe3d0ad,
-    topHex: 0xf4ead6,
+    strata: 0.15,
+    jag: 0.18,
+    rotZ: -0.06,
+    baseHex: 0xe2d6c0,
+    topHex: 0xf4eee1,
   });
   addSandstone({
     seed: 104,
-    x: 11.4,
-    y: 8.4,
-    z: -0.15,
-    rx: 2.1,
-    ry: 1.6,
-    rz: 2.3,
+    x: 11.3,
+    y: 7.95,
+    z: -0.3,
+    rx: 2.0,
+    ry: 1.55,
+    rz: 2.35,
     topTaper: 0.88,
     botTaper: 0.96,
-    roundTop: 0.68,
-    roundBot: 0.45,
+    roundTop: 0.58,
+    roundBot: 0.35,
     radialSegs: 8,
     heightSegs: 4,
-    strata: 0.16,
-    jag: 0.18,
-    rotZ: -0.12,
-    baseHex: 0xdec9a5,
-    topHex: 0xf0e4ce,
+    strata: 0.14,
+    jag: 0.16,
+    rotZ: -0.14,
+    baseHex: 0xddd0b8,
+    topHex: 0xf1e9d9,
   });
-  // Iconic blocky, weathered chimney turret capstone atop the right shoulder.
+  // Two-step weathered blocky chimney turret capstone atop the right shoulder.
   addSandstone({
     seed: 105,
-    x: 9.0,
-    y: 12.6,
-    z: 0.0,
-    rx: 2.1,
-    ry: 2.2,
-    rz: 1.9,
-    topTaper: 0.76,
-    botTaper: 1.05,
+    x: 8.9,
+    y: 10.6,
+    z: -0.15,
+    rx: 2.25,
+    ry: 0.9,
+    rz: 1.95,
+    topTaper: 0.84,
+    botTaper: 1.08,
+    roundTop: 0.32,
+    roundBot: 0.16,
+    radialSegs: 8,
+    heightSegs: 3,
+    strata: 0.13,
+    jag: 0.16,
+    rotZ: 0.03,
+    baseHex: 0xe4d9c4,
+    topHex: 0xf4efe2,
+  });
+  addSandstone({
+    seed: 106,
+    x: 8.85,
+    y: 12.2,
+    z: -0.2,
+    rx: 1.7,
+    ry: 1.55,
+    rz: 1.5,
+    topTaper: 0.66,
+    botTaper: 1.04,
     roundTop: 0.45,
     roundBot: 0.15,
-    radialSegs: 8,
+    flatTop: 0.35,
+    radialSegs: 7,
     heightSegs: 4,
-    strata: 0.15,
-    jag: 0.2,
-    rotZ: 0.05,
-    baseHex: 0xe6d4b3,
-    topHex: 0xf4ebd8,
+    strata: 0.14,
+    jag: 0.18,
+    rotZ: 0.06,
+    baseHex: 0xe7ddc9,
+    topHex: 0xf6f2e6,
   });
 
-  // Central bridge / lintel: thick asymmetric diagonal sandstone slab rising left -> right over the trail.
+  // Zone 2 — Central bridge / arch lintel: sleeker Z profile, asymmetric diagonal sandstone slab rising left -> right over the trail.
   addSandstone({
     seed: 201,
-    x: 4.9,
-    y: 8.9,
+    x: 5.0,
+    y: 8.7,
     z: 0.05,
-    rx: 3.8,
-    ry: 2.25,
-    rz: 2.8,
+    rx: 3.7,
+    ry: 2.15,
+    rz: 2.65,
     topTaper: 0.92,
     botTaper: 1.0,
-    roundTop: 0.68,
-    roundBot: 0.35,
-    radialSegs: 10,
-    heightSegs: 4,
-    strata: 0.15,
-    jag: 0.18,
-    rotZ: 0.17,
-    baseHex: 0xe1cfa9,
-    topHex: 0xf3e9d6,
-  });
-  addSandstone({
-    seed: 202,
-    x: 0.4,
-    y: 7.9,
-    z: 0.0,
-    rx: 4.5,
-    ry: 1.95,
-    rz: 2.6,
-    topTaper: 0.92,
-    botTaper: 0.98,
-    roundTop: 0.64,
+    roundTop: 0.58,
     roundBot: 0.3,
     radialSegs: 10,
     heightSegs: 4,
-    strata: 0.16,
-    jag: 0.18,
-    rotZ: 0.2,
-    baseHex: 0xe4d4b4,
-    topHex: 0xf5eddc,
+    strata: 0.14,
+    jag: 0.16,
+    rotZ: 0.16,
+    baseHex: 0xe0d5bf,
+    topHex: 0xf3ede0,
+  });
+  addSandstone({
+    seed: 202,
+    x: 0.5,
+    y: 7.95,
+    z: 0.0,
+    rx: 4.4,
+    ry: 1.9,
+    rz: 2.45,
+    topTaper: 0.92,
+    botTaper: 0.98,
+    roundTop: 0.45,
+    roundBot: 0.28,
+    flatTop: 0.35,
+    radialSegs: 10,
+    heightSegs: 4,
+    strata: 0.14,
+    jag: 0.16,
+    rotZ: 0.21,
+    baseHex: 0xe4dac5,
+    topHex: 0xf5f0e3,
   });
   addSandstone({
     seed: 203,
-    x: -4.1,
-    y: 6.9,
-    z: 0.0,
-    rx: 3.7,
-    ry: 1.65,
-    rz: 2.5,
+    x: -3.9,
+    y: 7.1,
+    z: 0.05,
+    rx: 3.6,
+    ry: 1.7,
+    rz: 2.4,
     topTaper: 0.88,
     botTaper: 0.96,
-    roundTop: 0.65,
-    roundBot: 0.35,
+    roundTop: 0.52,
+    roundBot: 0.3,
     radialSegs: 9,
     heightSegs: 4,
-    strata: 0.15,
-    jag: 0.18,
-    rotZ: 0.22,
-    baseHex: 0xe1d0b0,
-    topHex: 0xf2e9d6,
+    strata: 0.14,
+    jag: 0.16,
+    rotZ: 0.23,
+    baseHex: 0xdfd4be,
+    topHex: 0xf2ecde,
   });
   addSandstone({
     seed: 204,
-    x: 3.2,
-    y: 10.7,
+    x: 3.6,
+    y: 10.25,
     z: -0.1,
-    rx: 2.6,
-    ry: 0.9,
-    rz: 1.9,
+    rx: 2.5,
+    ry: 0.82,
+    rz: 1.85,
     topTaper: 0.78,
     botTaper: 1.06,
-    roundTop: 0.72,
+    roundTop: 0.62,
     roundBot: 0.2,
     radialSegs: 8,
     heightSegs: 3,
     strata: 0.12,
     jag: 0.16,
-    rotZ: 0.14,
-    baseHex: 0xe9dbc0,
-    topHex: 0xf6efe0,
+    rotZ: 0.15,
+    baseHex: 0xe8dfd0,
+    topHex: 0xf6f2e7,
   });
 
-  // Left side (east / uphill, -X): pinched lower support, horizontal shelf, dark stalk, and huge rounded mushroom boulder.
+  // Zone 3 — Uphill / east pinched foot & cracked rounded pillow shoulder (inner edge stays <= -4.8m from trail).
   addGroundedSandstone({
     seed: 301,
-    x: -8.3,
-    z: 0.0,
-    topY: 6.4,
-    rx: 3.1,
+    x: -8.1,
+    z: 0.1,
+    topY: 6.1,
+    rx: 2.9,
     rz: 2.7,
-    topTaper: 1.06,
-    botTaper: 0.94,
-    roundTop: 0.2,
+    topTaper: 1.04,
+    botTaper: 0.96,
+    roundTop: 0.16,
+    waistPinch: 0.12,
+    waistY: 0.25,
     radialSegs: 9,
     heightSegs: 4,
-    strata: 0.2,
-    jag: 0.18,
-    rotZ: -0.08,
-    baseHex: 0xd4be9b,
-    seamHex: 0x766855,
+    strata: 0.14,
+    jag: 0.16,
+    rotZ: -0.06,
+    baseHex: 0xd2c5ad,
+    seamHex: 0x625a4f,
   });
   addSandstone({
     seed: 302,
-    x: -8.0,
-    y: 5.9,
-    z: 0.1,
-    rx: 3.3,
-    ry: 1.0,
-    rz: 2.7,
-    topTaper: 1.02,
-    botTaper: 0.96,
-    roundTop: 0.45,
-    roundBot: 0.35,
-    radialSegs: 9,
-    heightSegs: 3,
-    strata: 0.15,
-    jag: 0.16,
-    baseHex: 0xdcc8a6,
-    topHex: 0xeee2cb,
+    x: -8.3,
+    y: 7.25,
+    z: 0.35,
+    rx: 3.6,
+    ry: 1.85,
+    rz: 2.9,
+    topTaper: 0.94,
+    botTaper: 0.98,
+    roundTop: 0.68,
+    roundBot: 0.25,
+    radialSegs: 10,
+    heightSegs: 5,
+    strata: 0.14,
+    jag: 0.18,
+    rotY: 0.12,
+    rotZ: -0.06,
+    baseHex: 0xe1d6c1,
+    topHex: 0xf4eee0,
   });
+  addGroundedSandstone({
+    seed: 307,
+    x: -9.8,
+    z: 1.25,
+    topY: 5.5,
+    rx: 2.2,
+    rz: 1.9,
+    topTaper: 0.96,
+    botTaper: 1.12,
+    roundTop: 0.3,
+    flatTop: 0.4,
+    radialSegs: 7,
+    heightSegs: 3,
+    strata: 0.16,
+    jag: 0.16,
+    baseHex: 0xd0c3aa,
+  });
+
+  // Zone 4 — Signature uphill scan outcrop: flat-topped angular table boulder, rounded back shoulder, stepped rear crag, and apron talus.
   addGroundedSandstone({
     seed: 303,
-    x: -12.6,
-    z: -0.2,
-    topY: 7.8,
-    rx: 2.8,
-    rz: 2.5,
+    x: -13.0,
+    z: -2.6,
+    topY: 10.6,
+    rx: 4.6,
+    rz: 3.9,
     topTaper: 0.96,
-    botTaper: 1.15,
-    roundTop: 0.15,
-    radialSegs: 8,
-    heightSegs: 4,
-    strata: 0.18,
-    baseHex: 0xbba88c,
-    topHex: 0xd4c1a0,
-    seamHex: 0x6a5d4e,
-  });
-  // Massive wide rounded mushroom dome boulder on the far left (pillowed ellipsoid top, crisp notch before the bridge).
-  addSandstone({
-    seed: 304,
-    x: -13.1,
-    y: 9.6,
-    z: 0.1,
-    rx: 5.0,
-    ry: 3.1,
-    rz: 3.7,
-    topTaper: 0.92,
-    botTaper: 0.96,
-    roundTop: 0.95,
-    roundBot: 0.55,
-    radialSegs: 12,
-    heightSegs: 6,
-    strata: 0.18,
+    botTaper: 1.06,
+    roundTop: 0.12,
+    flatTop: 0.92,
+    radialSegs: 7,
+    heightSegs: 5,
+    strata: 0.14,
     jag: 0.22,
-    rotZ: -0.05,
-    baseHex: 0xe3d1b2,
-    topHex: 0xf5ecd9,
+    rotX: 0.06,
+    rotY: 0.38,
+    rotZ: -0.08,
+    baseHex: 0xded2bc,
+    topHex: 0xf3ede0,
+    seamHex: 0x5f584e,
   });
-  // Outer uphill shoulder grounding the left outcrop into the hillside.
+  addGroundedSandstone({
+    seed: 304,
+    x: -12.8,
+    z: 1.6,
+    topY: 9.8,
+    rx: 3.3,
+    rz: 2.7,
+    topTaper: 0.88,
+    botTaper: 1.12,
+    roundTop: 0.72,
+    radialSegs: 9,
+    heightSegs: 5,
+    strata: 0.18,
+    jag: 0.2,
+    rotY: -0.25,
+    rotZ: -0.05,
+    baseHex: 0xe2d7c2,
+    topHex: 0xf4eee1,
+  });
   addGroundedSandstone({
     seed: 305,
-    x: -16.8,
-    z: -0.35,
-    topY: 10.0,
-    rx: 3.1,
-    rz: 2.9,
-    topTaper: 0.88,
+    x: -17.8,
+    z: -1.4,
+    topY: 13.4,
+    rx: 3.6,
+    rz: 3.4,
+    topTaper: 0.82,
+    botTaper: 1.18,
+    roundTop: 0.22,
+    flatTop: 0.45,
+    radialSegs: 7,
+    heightSegs: 5,
+    strata: 0.2,
+    jag: 0.24,
+    rotY: 0.22,
+    rotZ: -0.1,
+    baseHex: 0xdccfb8,
+    topHex: 0xf2ebdc,
+    seamHex: 0x5c554b,
+  });
+  addGroundedSandstone({
+    seed: 306,
+    x: -19.2,
+    z: 1.8,
+    topY: 12.6,
+    rx: 2.9,
+    rz: 2.6,
+    topTaper: 0.86,
     botTaper: 1.2,
-    roundTop: 0.78,
-    radialSegs: 9,
+    roundTop: 0.28,
+    flatTop: 0.55,
+    radialSegs: 7,
     heightSegs: 4,
     strata: 0.18,
+    jag: 0.2,
+    rotY: -0.35,
+    rotZ: -0.08,
+    baseHex: 0xd7cab2,
+    topHex: 0xeee6d6,
+  });
+  addGroundedSandstone({
+    seed: 308,
+    x: -16.2,
+    z: -5.4,
+    topY: 9.6,
+    rx: 2.1,
+    rz: 1.8,
+    topTaper: 0.88,
+    botTaper: 1.12,
+    roundTop: 0.55,
+    flatTop: 0.25,
+    radialSegs: 7,
+    heightSegs: 4,
+    strata: 0.16,
     jag: 0.18,
-    baseHex: 0xdac7a6,
-    topHex: 0xeee2cc,
+    rotY: 0.5,
+    baseHex: 0xd5c8b0,
+    topHex: 0xeee6d5,
+  });
+  addGroundedSandstone({
+    seed: 309,
+    x: -13.2,
+    z: -6.3,
+    topY: 7.4,
+    rx: 1.5,
+    rz: 1.3,
+    topTaper: 0.9,
+    botTaper: 1.15,
+    roundTop: 0.25,
+    flatTop: 0.6,
+    radialSegs: 6,
+    heightSegs: 3,
+    strata: 0.14,
+    jag: 0.18,
+    rotY: 0.2,
+    baseHex: 0xd2c4ab,
+  });
+  addGroundedSandstone({
+    seed: 310,
+    x: -10.8,
+    z: -5.2,
+    topY: 6.3,
+    rx: 1.4,
+    rz: 1.2,
+    topTaper: 0.92,
+    botTaper: 1.15,
+    roundTop: 0.3,
+    flatTop: 0.5,
+    radialSegs: 6,
+    heightSegs: 3,
+    strata: 0.14,
+    jag: 0.18,
+    rotY: -0.4,
+    baseHex: 0xcfc1a8,
   });
 
   // Sanborn, South White Campus, Entegris & Rockrimmon Shopping Center
