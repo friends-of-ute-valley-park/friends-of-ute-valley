@@ -248,6 +248,205 @@ export function buildHikerFigure(variant: number): HikerFigure {
   return { root, animate: hiker(attach, root, variant, false) };
 }
 
+function meadowWeed(mullein: boolean): THREE.BufferGeometry {
+  const plant = new Part();
+  const leaf = mullein ? '#91b578' : '#438043';
+  const height = mullein ? 2.25 : 1.67;
+  plant.rod('#587637', [0, 0, 0], [0, height, 0], 0.068, 0.047);
+  plant.rod('#89532e', [0, 0, 0], [0.09, -0.42, 0], 0.11, 0.025);
+  for (let i = 0; i < 9; i++) {
+    const angle = i * 2.4;
+    const y = mullein ? 0.16 + i * 0.085 : 0.18 + i * 0.135;
+    const length = 0.53 - i * 0.031;
+    const blade = new THREE.IcosahedronGeometry(1, mullein ? 1 : 0)
+      .scale(mullein ? 0.21 : 0.15, 0.076, length)
+      .rotateX(-0.48)
+      .translate(0, y + length * 0.4, length * 0.79)
+      .rotateY(angle);
+    plant.add(blade, i % 2 ? leaf : mullein ? '#b0c88b' : '#68973e');
+  }
+  if (mullein) {
+    plant.oval('#a18328', [0, 2.04, 0], [0.145, 0.63, 0.145]);
+    for (let i = 0; i < 14; i++) plant.oval(i % 3 ? '#ffd12e' : '#ffea70', [0.12 * Math.sin(i * 2.4), 1.57 + i * 0.078, 0.12 * Math.cos(i * 2.4)], [0.12, 0.15, 0.12]);
+  } else {
+    for (const x of [-0.42, 0, 0.38]) {
+      const y = height - Math.abs(x) * 0.82;
+      plant.rod(leaf, [0, 0.8, 0], [x, y, 0], 0.045);
+      plant.oval('#57732c', [x, y, 0], [0.2, 0.22, 0.2]);
+      for (let j = 0; j < 6; j++) plant.oval(j % 2 ? '#b42992' : '#ed6bd0', [x + 0.13 * Math.sin(j), y + 0.22, 0.13 * Math.cos(j)], [0.12, 0.21, 0.12]);
+    }
+  }
+  return plant.geometry();
+}
+
+// Local +Z faces the boardwalk. The volunteer kneels on one knee and braces
+// his free hand on the other while the working hand follows the plant.
+function meadowVolunteer(root: THREE.Group, attach: Attach): (time: number) => void {
+  const shirt = '#b73524';
+  const denim = '#385470';
+  const face = '#ecb18b';
+  const glove = '#e7ad4a';
+  const base = new Part();
+  base.oval(denim, [0, 1.62, 0], [1.04, 0.66, 0.84]);
+  for (const side of [-1, 1]) {
+    const knee: XYZ = side < 0 ? [-1.02, 1.92, 1.46] : [0.81, 0.47, 0.86];
+    const ankle: XYZ = side < 0 ? [-1.08, 0.4, 1.6] : [0.8, 0.38, -1.03];
+    base.rod(denim, [side * 0.55, 1.64, 0], knee, 0.55, 0.46);
+    base.oval(denim, knee, [0.49, 0.49, 0.49]);
+    base.rod(denim, knee, ankle, 0.45, 0.35);
+    base.oval('#603d2a', ankle, [0.48, 0.43, 0.74]);
+    base.oval(ink, [ankle[0], 0.12, ankle[2]], [0.49, 0.15, 0.76]);
+  }
+  // Open, tapered five-gallon pail with a rolled lip and folded wire bail.
+  const bx = 3.15;
+  const bz = 0.48;
+  const orange = '#ff640b';
+  base.add(new THREE.CylinderGeometry(0.98, 0.81, 1.95, 28, 1, true), orange, bx, 1, bz);
+  base.add(new THREE.CylinderGeometry(0.78, 0.95, 1.94, 28, 1, true).rotateX(Math.PI), '#bd430c', bx, 1, bz);
+  base.add(new THREE.CylinderGeometry(0.85, 0.81, 0.27, 28), '#a33c10', bx, 0.19, bz);
+  for (const y of [1.62, 1.78, 1.98]) base.add(new THREE.TorusGeometry(0.97, y === 1.98 ? 0.084 : 0.045, 6, 28).rotateX(Math.PI / 2), '#ff8125', bx, y, bz);
+  base.add(new THREE.TorusGeometry(1.03, 0.04, 6, 24, Math.PI).rotateX(2.2), '#939da1', bx, 1.52, bz);
+  base.rod(ink, [bx - 0.28, 0.92, bz + 0.82], [bx + 0.28, 0.92, bz + 0.82], 0.085);
+  attach(root, base);
+
+  const torso = new Part();
+  torso.add(new THREE.CylinderGeometry(1.33, 1.09, 2.04, 18).scale(1, 1, 0.79), shirt, 0, 1.04, 0);
+  torso.oval(shirt, [0, 1.99, 0], [1.49, 0.46, 1.04]);
+  torso.rod(face, [0, 2.15, 0], [0, 2.99, 0], 0.63);
+  const body = attach(root, torso, 0, 1.69, 0);
+  const portrait = new Part();
+  // Keep the cheeks rounded and carry their width down to a more defined jaw.
+  const jaw = new THREE.SphereGeometry(1, 24, 20);
+  const vertices = jaw.attributes.position;
+  for (let i = 0; i < vertices.count; i++) {
+    const y = vertices.getY(i);
+    const width = 1 + 0.32 * Math.min(y, 0) ** 2;
+    vertices.setXYZ(i, vertices.getX(i) * width, y * 1.26, vertices.getZ(i) * width + Math.max(0, -y) * 0.14);
+  }
+  jaw.computeVertexNormals();
+  portrait.add(jaw, face);
+  const rim = new THREE.CatmullRomCurve3(
+    [
+      [-0.4, 0.16],
+      [-0.32, 0.21],
+      [0.32, 0.21],
+      [0.4, 0.16],
+      [0.33, -0.16],
+      [0.25, -0.21],
+      [-0.25, -0.21],
+      [-0.33, -0.16],
+    ].map(([x, y]) => new THREE.Vector3(x, y, 0)),
+    true,
+  );
+  portrait.oval('#b9b8b1', [0, 0.28, -0.43], [1.08, 0.89, 0.81]);
+  for (const side of [-1, 1]) {
+    portrait.oval(face, [side * 0.99, -0.06, 0.06], [0.17, 0.28, 0.16]);
+    portrait.oval('#dad8cf', [side * 0.97, 0.48, 0.06], [0.21, 0.49, 0.54], 0.45);
+    portrait.oval('#c8c7c0', [side * 0.98, 0.19, -0.38], [0.21, 0.51, 0.45], 0.36);
+    portrait.oval(ink, [side * 0.41, 0.09, 0.91], [0.088, 0.106, 0.072]);
+    portrait.rod('#736455', [side * 0.17, 0.43, 0.95], [side * 0.67, 0.36, 0.69], 0.052, 0.036);
+
+    portrait.add(new THREE.TubeGeometry(rim, 32, 0.037, 6, true).rotateY(side * 0.32), '#30363a', side * 0.47, 0.09, 0.97);
+    portrait.rod(ink, [side * 0.85, 0.22, 0.85], [side * 1.04, 0.18, 0.05], 0.04);
+  }
+  portrait.rod(ink, [-0.13, 0.19, 1.09], [0.13, 0.19, 1.09], 0.038);
+  portrait.oval(face, [0, -0.1, 1.03], [0.185, 0.225, 0.2]);
+  portrait.add(new THREE.TorusGeometry(0.44, 0.06, 6, 16, 2.04).rotateZ(-2.59).scale(1, 0.58, 1), '#693b2a', 0, -0.26, 0.99);
+  portrait.add(new THREE.CylinderGeometry(1.12, 1.55, 0.27, 32), '#fffdf5', 0, 0.84, 0);
+  portrait.add(new THREE.CylinderGeometry(0.99, 1.16, 0.76, 32), '#ffffff', 0, 1.34, 0);
+  portrait.add(new THREE.CylinderGeometry(1.14, 1.17, 0.14, 32), '#dce3df', 0, 1.06, 0);
+  const head = attach(body, portrait, 0, 3.47, 0.18);
+
+  const up = new THREE.Vector3(0, 1, 0);
+  function arm(side: number) {
+    const sleeve = new Part();
+    sleeve.rod(shirt, [0, 0, 0], [0, 0.72, 0], 0.53, 0.43);
+    sleeve.oval(shirt, [0, 0, 0], [0.52, 0.3, 0.52]);
+    sleeve.rod(face, [0, 0.69, 0], [0, 1, 0], 0.31);
+    const forearm = new Part();
+    forearm.oval(face, [0, 0, 0], [0.32, 0.26, 0.32]);
+    forearm.rod(face, [0, 0, 0], [0, 0.72, 0], 0.3, 0.24);
+    forearm.rod('#804522', [0, 0.59, 0], [0, 0.72, 0], 0.37);
+    forearm.rod(glove, [0, 0.72, 0], [0, 1, 0], 0.35, 0.3);
+    const mitten = new Part();
+    mitten.oval(glove, [0, 0, 0], [0.4, 0.37, 0.39]);
+    mitten.oval('#ffca64', [-side * 0.27, 0.17, 0.19], [0.18, 0.19, 0.21]);
+    const upper = attach(root, sleeve);
+    const lower = attach(root, forearm);
+    const hand = attach(root, mitten);
+    const shoulder = new THREE.Vector3();
+    const elbow = new THREE.Vector3();
+    const delta = new THREE.Vector3();
+    function link(mesh: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3) {
+      delta.subVectors(b, a);
+      mesh.position.copy(a);
+      mesh.scale.y = delta.length();
+      mesh.quaternion.setFromUnitVectors(up, delta.normalize());
+    }
+    return (target: THREE.Vector3) => {
+      shoulder
+        .set(side * 1.28, 1.94, 0)
+        .applyQuaternion(body.quaternion)
+        .add(body.position);
+      elbow.lerpVectors(shoulder, target, 0.5);
+      // Fold the elbow farther out as the glove comes closer to the shoulder.
+      const fold = Math.sqrt(Math.max(0.12, 1.35 ** 2 - shoulder.distanceToSquared(target) / 4));
+      elbow.x += side * 0.78 * fold;
+      elbow.z -= 0.62 * fold;
+      link(upper, shoulder, elbow);
+      link(lower, elbow, target);
+      hand.position.copy(target);
+    };
+  }
+  const brace = arm(-1);
+  const reach = arm(1);
+  const knee = new THREE.Vector3(-1.11, 2.49, 1.52);
+  const hand = new THREE.Vector3();
+  const plants = [false, true].map((mullein, i) => {
+    const geo = meadowWeed(mullein);
+    const weed = attach(root, geo);
+    const patch = attach(root, geo, i ? -2.35 : 2.6, 0, i ? 1.97 : 3.17);
+    patch.rotation.z = i ? 0.22 : -0.18;
+    const collected = attach(root, geo, bx + (i ? 0.17 : -0.18), 0.96, bz - 0.1);
+    collected.rotation.z = i ? -0.28 : 0.32;
+    return { weed, x: i ? 1.61 : 0.48, z: i ? 2.35 : 2.65 };
+  });
+  return (time) => {
+    const t = time % 7;
+    const active = Math.floor(time / 7) % 2;
+    const ease = (a: number, b: number) => THREE.MathUtils.smoothstep(t, a, b);
+    const bend = ease(0.35, 1.5) - ease(1.8, 2.72);
+    const turn = ease(2.55, 3.68) - ease(4.7, 5.98);
+    body.rotation.set(0.1 + 0.86 * bend, 0.85 * turn, -0.12 * turn, 'YXZ');
+    head.rotation.x = 0.1 - 0.34 * bend + 0.22 * turn;
+    brace(knee);
+    const { x, z } = plants[active];
+    const grip = ease(0.35, 1.5) - ease(4.6, 5.95);
+    const lift = ease(1.8, 2.85);
+    hand.set(1.48 + (x - 1.48) * grip + (bx - x) * turn, 1.95 + grip * (-1.29 + lift * 2.96 - 0.78 * ease(3.7, 4.19)), 1.23 + (z - 1.23) * grip + (bz - z) * turn);
+    reach(hand);
+    plants.forEach(({ weed, x, z }, i) => {
+      if (i !== active || t < 1.5) {
+        weed.position.set(x, 0, z);
+        weed.scale.setScalar(1);
+      } else {
+        const drop = THREE.MathUtils.clamp((t - 4.19) / 0.49, 0, 1);
+        if (t < 4.19) {
+          weed.position.copy(hand);
+          weed.position.y -= 0.66;
+        } else {
+          weed.position.set(bx, 2.18 - drop * drop * 1.7, bz);
+        }
+        weed.scale.setScalar(1 - ease(4.59, 4.86));
+        if (t >= 5.35) {
+          weed.position.set(x, 0, z);
+          weed.scale.setScalar(ease(5.35, 6.95));
+        }
+      }
+    });
+  };
+}
+
 export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInput[], roadPaths: THREE.Vector3[][], propObstacles: PropObstacle[] = []): LivingHandle {
   const group = new THREE.Group();
   const rng = createRng(8165);
@@ -922,6 +1121,27 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
     catShadow.position.y = 0.16;
     catRoot.add(catShadow);
   }
+
+  // Open meadow just southwest of the Vindicator boardwalk fork.
+  // Match the meadow pad's lift above the terrain in buildLandmarks.
+  const meadowY = sampler.getHeight(-816, -890) + 0.42;
+  const volunteer = actor('Meadow volunteer', (t) => {
+    volunteer.position.set(-816, meadowY, -890);
+    work(t);
+  });
+  const worker = new THREE.Group();
+  worker.rotation.y = 2.55;
+  worker.scale.setScalar(1.4);
+  volunteer.add(worker);
+  const work = meadowVolunteer(worker, attach);
+  const shade = new THREE.Mesh(shadowDisc, shadowMaterial);
+  shade.position.set(0, 0.08, 0.32);
+  shade.scale.set(0.71, 1, 0.45);
+  worker.add(shade);
+  const pailShade = shade.clone();
+  pailShade.position.set(3.15, 0.08, 0.48);
+  pailShade.scale.set(0.43, 1, 0.23);
+  worker.add(pailShade);
 
   function updateBuild(progress: number): void {
     for (const a of actors) {
