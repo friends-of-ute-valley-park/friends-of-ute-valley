@@ -6,6 +6,7 @@ export interface TerrainHandle extends WorldLayerHandle {
   group: THREE.Group;
   setReveal(value: number): void;
   getSurfaceHeight(x: number, z: number): number;
+  shadeGround(props: GroundProp[]): void;
   hydrateColors(sampler: TerrainSampler): void;
 }
 
@@ -39,6 +40,8 @@ interface BuiltFacetTerrain {
   positions: Float32Array;
   colors: Float32Array;
   colorAttr: THREE.BufferAttribute;
+  corners: Uint32Array;
+  gridSize: number;
 }
 
 // Hoisted palette constants & scratch colors (eliminates ~900,000 Color allocations during boot!)
@@ -51,11 +54,11 @@ const PIKES_GRANITE = new THREE.Color('#b59894');
 const ALPINE_SNOW = new THREE.Color('#f2f6fa');
 
 const SUNLIT_MEADOW = new THREE.Color('#c6b668');
-const SUMMER_GRASS = new THREE.Color('#98a856');
+const SUMMER_GRASS = new THREE.Color('#92ad66');
 const SAGE_SCRUB = new THREE.Color('#748d46');
 const PINE_FLOOR = new THREE.Color('#4a6636');
-const COLORADO_RED_ROCK = new THREE.Color('#cf6137');
-const DEEP_SANDSTONE = new THREE.Color('#ad4726');
+const COLORADO_RED_ROCK = new THREE.Color('#d57348');
+const DEEP_SANDSTONE = new THREE.Color('#ae5539');
 const BUFF_SANDSTONE = new THREE.Color('#db7c4a');
 const URBAN_GROUND = new THREE.Color('#beb98c');
 const URBAN_GRASS = new THREE.Color('#a4ae70');
@@ -126,7 +129,7 @@ function computeFacetColor(cx: number, cz: number, y: number, slope: number, ny:
   out.copy(insidePark ? SUNLIT_MEADOW : URBAN_GROUND);
 
   if (insidePark) {
-    out.lerp(SUMMER_GRASS, 0.38 + (lc.scrub > 0.12 ? 0.22 : 0));
+    out.lerp(SUMMER_GRASS, 0.18 + smoothNoise2D(cx / 140, cz / 140) * 0.55 + (lc.scrub > 0.12 ? 0.22 : 0));
 
     const scrubMix = Math.min(1, lc.scrub * 0.92 + (lc.canopy > 0.18 ? 0.28 : 0));
     out.lerp(SAGE_SCRUB, scrubMix * 0.72);
@@ -219,6 +222,7 @@ function buildFacetedTerrainGeometry(opts: FacetMeshOptions): BuiltFacetTerrain 
   const positions = new Float32Array(maxTris * 9);
   const colors = new Float32Array(maxTris * 9);
   const barycentrics = new Float32Array(maxTris * 9);
+  const corners = new Uint32Array(maxTris * 3);
   const reveals = new Float32Array(maxTris * 3);
   let triCount = 0;
 
@@ -265,6 +269,9 @@ function buildFacetedTerrainGeometry(opts: FacetMeshOptions): BuiltFacetTerrain 
     barycentrics[pOff + 8] = 1;
 
     const rOff = triCount * 3;
+    corners[rOff] = i0;
+    corners[rOff + 1] = i1;
+    corners[rOff + 2] = i2;
     reveals[rOff] = revealAt;
     reveals[rOff + 1] = revealAt;
     reveals[rOff + 2] = revealAt;
@@ -299,7 +306,28 @@ function buildFacetedTerrainGeometry(opts: FacetMeshOptions): BuiltFacetTerrain 
   geometry.setAttribute('aBarycentric', new THREE.BufferAttribute(finalBary, 3));
   geometry.setAttribute('aFacetReveal', new THREE.BufferAttribute(finalReveals, 1));
   geometry.computeVertexNormals();
-  return { geometry, positions: finalPositions, colors: finalColors, colorAttr };
+  const built = { geometry, positions: finalPositions, colors: finalColors, colorAttr, corners: corners.subarray(0, triCount * 3), gridSize: vx.length };
+  softenFacets(built, geometry.getAttribute('normal').array);
+  return built;
+}
+
+// Keep separate triangle corners for the wireframe reveal, but share half of
+// each corner's lighting and color with its neighbors on the elevation grid.
+function softenFacets({ corners, gridSize }: BuiltFacetTerrain, values: THREE.TypedArray): void {
+  const sum = new Float32Array(gridSize * 3);
+  const count = new Uint8Array(gridSize);
+  for (let i = 0; i < corners.length; i++) {
+    const vertex = corners[i];
+    count[vertex]++;
+    for (let k = 0; k < 3; k++) sum[vertex * 3 + k] += values[i * 3 + k];
+  }
+  for (let i = 0; i < corners.length; i++) {
+    const vertex = corners[i];
+    for (let k = 0; k < 3; k++) {
+      const index = i * 3 + k;
+      values[index] = (values[index] + sum[vertex * 3 + k] / count[vertex]) * 0.5;
+    }
+  }
 }
 
 function populateFacetColors(built: BuiltFacetTerrain, sampler: TerrainSampler, isOuter: boolean): void {
@@ -345,21 +373,48 @@ function populateFacetColors(built: BuiltFacetTerrain, sampler: TerrainSampler, 
     col[o + 7] = cg;
     col[o + 8] = cb;
   }
+  softenFacets(built, col);
   built.colorAttr.needsUpdate = true;
 }
 
-function createTerrainRevealMaterial(revealUniform: { value: number }, wireThickness: number, isOuter: boolean, lowPower: boolean): TerrainMaterial {
+type GroundProp = { x: number; z: number; r: number };
+
+// Bake soft contact shadows in map coordinates so they follow every terrain facet,
+// including on devices where the sun's shadow map is disabled.
+function groundShade(props: GroundProp[]): THREE.DataTexture {
+  const size = 2048;
+  const pixels = new Uint8Array(size * size);
+  for (const { x, z, r } of props) {
+    const cx = size / 2 + x / 2;
+    const cz = size / 2 + z / 2;
+    const radius = 0.65 + r * 0.76;
+    for (let row = Math.ceil(cz - radius); row <= cz + radius; row++) {
+      for (let col = Math.ceil(cx - radius); col <= cx + radius; col++) {
+        const d2 = ((row - cz) ** 2 + (col - cx) ** 2) / (radius * radius);
+        if (d2 >= 1) continue;
+        const idx = row * size + col;
+        pixels[idx] = Math.max(pixels[idx], 255 * (1 - d2) ** 2);
+      }
+    }
+  }
+  const texture = new THREE.DataTexture(pixels, size, size, THREE.RedFormat);
+  texture.magFilter = THREE.LinearFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function createTerrainRevealMaterial(revealUniform: { value: number }, wireThickness: number, isOuter: boolean, lowPower: boolean, shade?: { value: THREE.DataTexture | null }): TerrainMaterial {
   const mat = lowPower
     ? new THREE.MeshLambertMaterial({
         vertexColors: true,
-        flatShading: true,
         polygonOffset: isOuter,
         polygonOffsetFactor: isOuter ? 2 : 0,
         polygonOffsetUnits: isOuter ? 2 : 0,
       })
     : new THREE.MeshStandardMaterial({
         vertexColors: true,
-        flatShading: true,
         roughness: isOuter ? 0.96 : 0.9,
         metalness: 0.0,
         polygonOffset: isOuter,
@@ -368,6 +423,24 @@ function createTerrainRevealMaterial(revealUniform: { value: number }, wireThick
       });
 
   mat.onBeforeCompile = (shader) => {
+    if (shade) {
+      shader.uniforms.uGroundShade = shade;
+      shader.vertexShader =
+        'varying vec2 vGroundUv;\n' +
+        shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
+vGroundUv = position.xz / 4096.0 + 0.5;`,
+        );
+      shader.fragmentShader =
+        'uniform sampler2D uGroundShade; varying vec2 vGroundUv;\n' +
+        shader.fragmentShader.replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+float shade = texture2D(uGroundShade, vGroundUv).r * smoothstep(0.65, 1.0, uReveal);
+diffuseColor.rgb *= 1.0 - shade * vec3(0.43, 0.37, 0.29);`,
+        );
+    }
     shader.uniforms.uReveal = revealUniform;
     shader.uniforms.uWireThickness = { value: wireThickness };
 
@@ -428,7 +501,7 @@ if (shadedT < 0.999) {
       );
   };
 
-  mat.customProgramCacheKey = () => (lowPower ? 'ute-terrain-reveal-lambert' : 'ute-terrain-reveal');
+  mat.customProgramCacheKey = () => `ute-terrain-reveal-${lowPower}-${isOuter}`;
   return mat;
 }
 
@@ -456,7 +529,8 @@ export function buildTerrain(sampler: TerrainSampler | ElevationSampler, options
     isOuter: false,
     seed: 1337,
   });
-  const innerMat = createTerrainRevealMaterial(revealUniform, 1.15, false, lowPower);
+  const shade = new THREE.Uniform<THREE.DataTexture | null>(null);
+  const innerMat = createTerrainRevealMaterial(revealUniform, 1.15, false, lowPower, shade);
   const innerMesh = new THREE.Mesh(inner.geometry, innerMat);
   innerMesh.receiveShadow = true;
   innerMesh.castShadow = false;
@@ -559,6 +633,9 @@ export function buildTerrain(sampler: TerrainSampler | ElevationSampler, options
   return {
     group,
     getSurfaceHeight,
+    shadeGround(props) {
+      shade.value = groundShade(props);
+    },
     hydrateColors(fullSampler: TerrainSampler) {
       populateFacetColors(inner, fullSampler, false);
       populateFacetColors(outer, fullSampler, true);

@@ -437,6 +437,7 @@ export async function bootTour3D(): Promise<void> {
   // Stage 4: Build satellite-matched pines, scrub oak, boulders, parked cars & living world
   const tProps0 = performance.now();
   const props = buildProps(surfaceSampler, trailPaths, landmarks.parkingSpots, landmarks.avoidBoxes, world.osm.roads, world.osm.buildings, isSoftwareGpu);
+  terrain.shadeGround(props.propObstacles);
   scene.add(props.group);
   bench.propsMs = Math.round((performance.now() - tProps0) * 10) / 10;
   await nextFrame();

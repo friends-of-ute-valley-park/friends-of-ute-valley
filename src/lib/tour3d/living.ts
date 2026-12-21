@@ -18,15 +18,20 @@ export interface LivingHandle extends WorldLayerHandle {
 const jerseys = ['#dc2944', '#12cddd', '#ffcc18', '#ff7221', '#305fee', '#10ba76'];
 const ink = '#222839';
 const cream = '#fff1cc';
-const tan = '#d99965';
+const skin = ['#e3a46f', '#985535', '#f3c39b', '#bd774e', '#75452e'];
 const tau = 2 * Math.PI;
 type XYZ = [number, number, number];
+
+// Reuse the tessellation across the herd and trail users. Each piece gets its own transform.
+const smallOval = new THREE.IcosahedronGeometry(1, 1);
+const largeOval = new THREE.IcosahedronGeometry(1, 2);
 
 class Part {
   private readonly pieces: THREE.BufferGeometry[] = [];
 
   add(geom: THREE.BufferGeometry, color: string, x = 0, y = 0, z = 0): void {
     const g = geom.index ? geom.toNonIndexed() : geom;
+    g.deleteAttribute('uv');
     const c = new THREE.Color(color);
     const colors = new Float32Array(3 * g.attributes.position.count);
     for (let i = 0; i < colors.length; i += 3) c.toArray(colors, i);
@@ -35,12 +40,20 @@ class Part {
   }
 
   oval(color: string, at: XYZ, radii: XYZ, tilt = 0): void {
-    this.add(new THREE.IcosahedronGeometry(1, 0).scale(radii[0], radii[1], radii[2]).rotateX(tilt), color, at[0], at[1], at[2]);
+    const oval = Math.max(...radii) > 0.9 ? largeOval : smallOval;
+    this.add(
+      oval
+        .clone()
+        .scale(...radii)
+        .rotateX(tilt),
+      color,
+      ...at,
+    );
   }
 
   rod(color: string, a: XYZ, b: XYZ, r: number, top = r): void {
     const axis = new THREE.Vector3(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
-    const tube = new THREE.CylinderGeometry(top, r, axis.length(), 6);
+    const tube = new THREE.CylinderGeometry(top, r, axis.length(), 9);
     tube.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.normalize()));
     this.add(tube, color, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2);
   }
@@ -107,21 +120,28 @@ function leashedDog(attach: Attach, root: THREE.Group, i: number, side: number):
   // Plump stylized body + lighter chest
   body.oval(palette.coat, [0, 1.85, 0], [0.74, 0.78, 1.55]);
   body.oval(palette.chest, [0, 1.72, 0.92], [0.62, 0.62, 0.62]);
+  body.oval(palette.coat, [0, 2.21, 1.13], [0.54, 0.85, 0.55], 0.58);
   // Bright outdoor collar
-  body.add(new THREE.CylinderGeometry(0.56, 0.6, 0.28, 7).rotateX(0.35), collarHex, 0, 2.22, 1.15);
+  body.add(new THREE.CylinderGeometry(0.59, 0.63, 0.28, 12).rotateX(0.35), collarHex, 0, 2.22, 1.15);
   // Eager head + snout + dark nose + floppy ears
   body.oval(palette.coat, [0, 2.74, 1.55], [0.64, 0.62, 0.74]);
   body.oval(palette.chest, [0, 2.52, 2.18], [0.36, 0.3, 0.45]);
   body.oval(ink, [0, 2.6, 2.56], [0.16, 0.14, 0.14]);
   for (const es of [-1, 1]) {
-    body.oval(palette.ear, [es * 0.56, 2.68, 1.38], [0.22, 0.46, 0.3], 0.18);
+    body.oval(ink, [es * 0.31, 2.88, 2.12], [0.105, 0.13, 0.1]);
+    if (i % 2) body.add(new THREE.ConeGeometry(0.29, 0.72, 7).rotateZ(-es * 0.25), palette.ear, es * 0.4, 3.35, 1.43);
+    else body.oval(palette.ear, [es * 0.56, 2.68, 1.38], [0.22, 0.46, 0.3], 0.18);
   }
+  body.oval('#f57d83', [0, 2.27, 2.36], [0.16, 0.21, 0.1], -0.35);
+  body.oval('#ffd653', [0, 2.02, 1.72], [0.14, 0.17, 0.08]);
   const dogBody = attach(dogGroup, body);
 
   // Cheerful wagging tail
   const tailPart = new Part();
+  tailPart.oval(palette.coat, [0, 0, 0], [0.25, 0.27, 0.26]);
   tailPart.rod(palette.coat, [0, 0, 0], [0, 0.95, -0.82], 0.22, 0.13);
-  const tail = attach(dogGroup, tailPart, 0, 2.15, -1.32);
+  tailPart.oval(palette.chest, [0, 1, -0.85], [0.16, 0.31, 0.16], -0.6);
+  const tail = attach(dogGroup, tailPart, 0, 2.09, -1.23);
 
   // Four trotting legs
   const legPairs: Array<{ mesh: THREE.Mesh; phase: number }> = [];
@@ -154,14 +174,40 @@ function leashedDog(attach: Attach, root: THREE.Group, i: number, side: number):
 }
 
 function hiker(attach: Attach, root: THREE.Group, i: number, withDog: boolean): (t: number) => void {
-  const shirt = jerseys[(i + 1) % 6];
+  const shirt = jerseys[(i + 1) % jerseys.length];
+  const tan = skin[i % skin.length];
+  const pack = ['#ff7420', '#068580', '#ca2435', '#e29c13'][i % 4];
+  const hat = i % 3;
   const torso = new Part();
   torso.rod(shirt, [0, 2.98, 0], [0, 5.68, 0.15], 1, 1.34);
   torso.oval(tan, [0, 6.37, 0.23], [1.02, 1.16, 1.04]);
-  torso.add(new THREE.CylinderGeometry(1.78, 1.8, 0.23, 9), '#e7b55a', 0, 7.05, 0.2);
-  torso.add(new THREE.CylinderGeometry(0.82, 1.05, 0.92, 8), cream, 0, 7.57, 0.2);
-  torso.add(new THREE.BoxGeometry(2.28, 2.83, 1.33), ['#ff7420', '#068580', '#ca2435', '#e29c13'][i % 4], 0, 4.56, -1.19);
-  torso.rod(cream, [-1.22, 5.97, -1.13], [1.22, 5.97, -1.13], 0.37);
+  torso.oval('#553527', [0, 6.62, -0.19], [1.05, 1, 0.88]);
+  for (const side of [-1, 1]) {
+    torso.oval(ink, [side * 0.4, 6.46, 1.16], [0.105, 0.16, 0.105]);
+    torso.oval(tan, [side, 6.32, 0.2], [0.18, 0.25, 0.16]);
+    torso.rod(ink, [side * 0.83, 5.69, 1.13], [side * 0.85, 3.74, 0.76], 0.14);
+    torso.rod(ink, [side * 0.83, 5.69, 1.13], [side * 0.83, 5.69, -1.1], 0.14);
+  }
+  torso.oval(tan, [0, 6.2, 1.22], [0.16, 0.14, 0.17]);
+  if (hat === 0) {
+    torso.add(new THREE.CylinderGeometry(1.69, 1.73, 0.19, 20), '#e7b55a', 0, 7, 0.2);
+    torso.add(new THREE.CylinderGeometry(0.79, 1.05, 0.88, 16), cream, 0, 7.48, 0.2);
+    torso.add(new THREE.CylinderGeometry(1, 1.05, 0.2, 16), '#83492e', 0, 7.18, 0.2);
+  } else {
+    torso.oval(pack, [0, 7.03, 0.2], [1.12, 0.86, 1.14]);
+    if (hat === 1) torso.oval(pack, [0, 6.98, 1.2], [1, 0.14, 0.81], 0.07);
+    else {
+      torso.add(new THREE.CylinderGeometry(1.16, 1.18, 0.36, 20), cream, 0, 6.98, 0.12);
+      torso.oval(cream, [0, 7.93, 0.2], [0.33, 0.32, 0.33]);
+    }
+  }
+  torso.oval(pack, [0, 4.54, -1.21], [1.28, 1.73, 0.89]);
+  torso.oval(pack, [0, 4.1, -1.86], [0.96, 0.84, 0.44]);
+  torso.rod(cream, [-0.71, 4.55, -2.19], [0.71, 4.55, -2.19], 0.075);
+  if (i % 2 === 0) {
+    torso.rod(cream, [-1.32, 5.97, -1.13], [1.32, 5.97, -1.13], 0.4);
+    for (const x of [-0.78, 0.78]) torso.rod(ink, [x - 0.09, 5.97, -1.13], [x + 0.09, 5.97, -1.13], 0.42);
+  }
   const body = attach(root, torso);
   const dogSide = i % 2 === 0 ? 1 : -1;
   const limbs: Array<{ s: number; leg: THREE.Mesh; arm: THREE.Mesh }> = [];
@@ -170,17 +216,21 @@ function hiker(attach: Attach, root: THREE.Group, i: number, withDog: boolean): 
     const arm = new Part();
     leg.rod(ink, [0, 0, 0], [0, -2.72, 0], 0.52, 0.37);
     leg.oval('#623e2e', [0, -2.76, 0.23], [0.58, 0.46, 0.87]);
+    leg.oval(ink, [0, -3.03, 0.25], [0.56, 0.18, 0.86]);
+    arm.oval(shirt, [0, 0, 0], [0.49, 0.48, 0.5]);
+    arm.oval(tan, [0, -2.27, 0.23], [0.35, 0.39, 0.34]);
     arm.rod(shirt, [0, 0, 0], [0, -1.16, -0.13], 0.48, 0.38);
     arm.rod(tan, [0, -1.16, -0.13], [0, -2.27, 0.23], 0.32);
     limbs.push({ s, leg: attach(root, leg, s * 0.56, 3.12, 0), arm: attach(root, arm, s * 1.33, 5.35, 0) });
   }
   const animateDog = withDog ? leashedDog(attach, root, i, dogSide) : undefined;
   return (t: number) => {
-    body.position.y = 0.12 * Math.sin(t * 7);
+    body.position.y = 0.11 * Math.cos(t * 7);
+    body.rotation.y = 0.065 * Math.sin(t * 3.5);
     for (const { s, leg, arm } of limbs) {
       leg.rotation.x = s * 0.46 * Math.sin(t * 3.5);
       // Keep the leash-holding arm steady slightly forward when walking a dog!
-      arm.rotation.x = withDog && s === dogSide ? -0.18 + 0.08 * Math.sin(t * 3.5) : -leg.rotation.x * 0.89;
+      arm.rotation.x = withDog && s === dogSide ? -0.1 : -leg.rotation.x * 0.89;
     }
     animateDog?.(t);
   };
@@ -194,14 +244,14 @@ export interface HikerFigure {
 
 export function buildHikerFigure(variant: number): HikerFigure {
   const root = new THREE.Group();
-  const attach = makeAttach(new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: true }));
+  const attach = makeAttach(new THREE.MeshStandardMaterial({ roughness: 0.83, vertexColors: true }));
   return { root, animate: hiker(attach, root, variant, false) };
 }
 
 export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInput[], roadPaths: THREE.Vector3[][], propObstacles: PropObstacle[] = []): LivingHandle {
   const group = new THREE.Group();
   const rng = createRng(8165);
-  const material = new THREE.MeshStandardMaterial({ flatShading: true, vertexColors: true });
+  const material = new THREE.MeshStandardMaterial({ roughness: 0.83, vertexColors: true });
 
   const attach = makeAttach(material);
 
@@ -234,18 +284,24 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
     return root;
   }
 
-  function biker(root: THREE.Group, i: number): (t: number) => void {
-    const paint = jerseys[i % 6];
-    const helmet = jerseys[(i + 2) % 6];
+  const wheel = new Part();
+  wheel.add(new THREE.TorusGeometry(1.71, 0.28, 8, 28).rotateY(Math.PI / 2), ink);
+  wheel.add(new THREE.TorusGeometry(1.46, 0.09, 5, 28).rotateY(Math.PI / 2), '#bacbd0');
+  wheel.rod(ink, [-0.37, 0, 0], [0.37, 0, 0], 0.24);
+  for (let j = 0; j < 5; j++) {
+    const y = Math.sin((j * Math.PI) / 5) * 1.46;
+    const z = Math.cos((j * Math.PI) / 5) * 1.46;
+    wheel.rod('#9ca7ae', [0, y, z], [0, -y, -z], 0.045);
+  }
+  wheel.oval('#ffb320', [0, 1.05, 0], [0.09, 0.26, 0.13]);
+  const wheelGeo = wheel.geometry();
+
+  function biker(root: THREE.Group, i: number, speed: number): (t: number) => void {
+    const paint = jerseys[i % jerseys.length];
+    const helmet = jerseys[(i + 2) % jerseys.length];
+    const tan = skin[i % skin.length];
     const bike = new Part();
-    for (const z of [-3, 3]) {
-      bike.add(new THREE.TorusGeometry(1.67, 0.32, 5, 12).rotateY(Math.PI / 2), ink, 0, 2, z);
-      for (let j = 0; j < 3; j++) {
-        const a = Math.sin((j * Math.PI) / 3) * 1.6;
-        const b = Math.cos((j * Math.PI) / 3) * 1.6;
-        bike.rod('#bcc8ce', [0, 2 + a, z + b], [0, 2 - a, z - b], 0.07);
-      }
-    }
+    const wheels = [-3, 3].map((z) => attach(root, wheelGeo, 0, 2, z));
     const back: XYZ = [0, 2, -3];
     const seat: XYZ = [0, 4.15, -1];
     const crank: XYZ = [0, 1.82, 0];
@@ -260,6 +316,8 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
     for (const [a, b] of tubes) bike.rod(helmet, a, b, 0.21);
     bike.rod(ink, [0, 2, 3], [0, 4.86, 1.78], 0.18);
     bike.rod(ink, [-1.38, 4.86, 1.78], [1.38, 4.86, 1.78], 0.17);
+    bike.rod(ink, [-0.43, 1.82, 0], [0.43, 1.82, 0], 0.51);
+    bike.rod(cream, [0, 2.52, 0.15], [0, 3.37, 0.88], 0.26);
     bike.oval(ink, seat, [0.63, 0.32, 0.96]);
     attach(root, bike);
 
@@ -270,24 +328,49 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
     rider.oval(ink, [0, 7.52, 2.17], [0.89, 0.36, 0.57]);
     rider.oval(helmet, [0, 8.05, 1.51], [1.29, 0.86, 1.44]);
     for (const s of [-1, 1]) {
+      rider.oval(ink, [s * 1.12, 4.87, 1.79], [0.39, 0.33, 0.4]);
+      rider.oval(ink, [s * 0.47, 8.78, 1.49], [0.14, 0.1, 0.67]);
+      rider.rod(cream, [s * 1.18, 6.28, 0.84], [s * 1.26, 6.12, 0.91], 0.45);
       rider.rod(paint, [s * 0.87, 6.74, 0.69], [s * 1.35, 5.82, 1], 0.49, 0.35);
       rider.rod(tan, [s * 1.35, 5.82, 1], [s * 1.1, 4.84, 1.81], 0.31);
     }
+    rider.oval(helmet, [0, 8.02, 2.52], [1.1, 0.13, 0.74], 0.14);
+    if (i % 2) rider.oval(ink, [0, 6.62, -0.86], [1.02, 1.45, 0.61], 0.72);
     const body = attach(root, rider);
-    const legs: THREE.Mesh[] = [];
-    for (const s of [-1, 1]) {
-      const leg = new Part();
-      leg.rod(ink, [0, 0, 0], [0, -1.14, 1.45], 0.54, 0.42);
-      leg.rod(tan, [0, -1.14, 1.45], [0, -2.63, 0.94], 0.35, 0.24);
-      leg.oval(cream, [0, -2.63, 1.11], [0.47, 0.33, 0.77]);
-      legs.push(attach(root, leg, s * 0.65, 4.55, -0.98));
-    }
+    const legs = [-1, 1].map((side) => {
+      const thigh = new Part();
+      thigh.rod(ink, [0, 0, 0], [0, -1.85, 0], 0.54, 0.41);
+      thigh.oval(tan, [0, -1.85, 0], [0.39, 0.39, 0.39]);
+      const shin = new Part();
+      shin.rod(tan, [0, 0, 0], [0, -1.85, 0], 0.35, 0.23);
+      shin.rod(cream, [0, -1.22, 0], [0, -1.85, 0], 0.3, 0.25);
+      const shoe = new Part();
+      shoe.oval(paint, [0, 0, 0.17], [0.44, 0.31, 0.74]);
+      shoe.oval(ink, [0, -0.23, 0.17], [0.43, 0.14, 0.72]);
+      const arm = new Part();
+      arm.rod(ink, [0, 0, 0], [0, 0.63, 0], 0.11);
+      arm.rod(ink, [0, 0.63, 0], [side * 0.43, 0.63, 0], 0.12);
+      const x = side * 0.75;
+      return { side, thigh: attach(root, thigh, x, 4.55, -0.98), shin: attach(root, shin, x), shoe: attach(root, shoe, x), crank: attach(root, arm, side * 0.44, 1.82) };
+    });
     return (t: number) => {
-      body.position.y = 0.11 * Math.sin(t * 10);
-      for (let j = 0; j < legs.length; j++) {
-        const phase = t * 5 + j * Math.PI;
-        legs[j].rotation.x = 0.22 * Math.cos(phase);
-        legs[j].position.y = 4.55 + 0.34 * Math.sin(phase);
+      const cadence = t * speed * 0.78;
+      for (const tire of wheels) tire.rotation.x = (t * speed) / 1.99;
+      body.position.y = 0.055 * Math.sin(2 * cadence);
+      for (const { side, thigh, shin, shoe, crank } of legs) {
+        const phase = cadence + (side < 0 ? Math.PI : 0);
+        crank.rotation.x = phase;
+        const y = 1.82 + 0.63 * Math.cos(phase) + 0.36;
+        const z = 0.63 * Math.sin(phase);
+        shoe.position.setY(y).setZ(z);
+        // The knee is the forward intersection of two equal-length leg segments.
+        const drop = thigh.position.y - y;
+        const reach = z - thigh.position.z;
+        const angle = Math.atan2(reach, drop);
+        const bend = Math.acos(Math.min(1, Math.hypot(drop, reach) / 3.7));
+        thigh.rotation.x = -angle - bend;
+        shin.position.setY(thigh.position.y - 1.85 * Math.cos(angle + bend)).setZ(thigh.position.z + 1.85 * Math.sin(angle + bend));
+        shin.rotation.x = bend - angle;
       }
     };
   }
@@ -358,7 +441,7 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
         root.rotation.set(kind === 'Hiker' ? 0 : -pitch * dirSign, heading + turn * Math.PI, kind === 'Biker' ? THREE.MathUtils.clamp(bend * 0.035, -0.32, 0.32) : 0, 'YXZ');
         animate?.(t + i);
       });
-      animate = kind === 'Biker' ? biker(root, i) : kind === 'Hiker' ? hiker(attach, root, i, i % 5 < 2) : undefined;
+      animate = kind === 'Biker' ? biker(root, i, speed) : kind === 'Hiker' ? hiker(attach, root, i, i % 5 < 2) : undefined;
       if (kind === 'Car') attach(root, vehicleGeometry(i));
     }
   }
@@ -367,23 +450,38 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
   travelers(hikes, 24, 'Hiker');
   travelers(roads, 20, 'Car');
 
-  function deer(root: THREE.Group, buck: boolean): THREE.Mesh {
+  function deer(root: THREE.Group, buck: boolean, fawn: boolean): (time: number, graze: number) => void {
     const coat = rng() < 0.5 ? '#8c4320' : '#a6562b';
+    const legs = [new Part(), new Part()];
     const ivory = '#fffaf0';
     const body = new Part();
     const neck = new Part();
     body.oval(coat, [0, 3.6, 0], [1.45, 1.78, 3.56]);
-    body.oval(ivory, [0, 2.89, 0.2], [1.31, 1.14, 2.74]);
-    body.oval(ivory, [0, 3.6, 2.23], [1.07, 1.38, 1.02]);
+    body.oval(ivory, [0, 2.56, 0], [1.05, 1, 2.49]);
+    body.oval(ivory, [0, 3.25, 2.76], [0.85, 0.93, 0.88]);
     body.oval(ivory, [0, 3.72, -2.55], [1.19, 1.4, 1.04]);
     body.oval('#362221', [0, 3.58, -3.48], [0.29, 0.89, 0.29], 0.35);
     for (const s of [-1, 1]) {
       for (const end of [-1, 1]) {
-        body.rod('#49291f', [s * 0.71, 0.21, end * 1.99], [s * 0.75, 3.64, end * 1.83], 0.24, 0.45);
-        body.rod(ink, [s * 0.71, 0, end * 1.99], [s * 0.71, 0.48, end * 1.99], 0.29);
+        const leg = legs[s === end ? 0 : 1];
+        const x = s * 0.75;
+        const z = end * 1.99;
+        leg.rod(coat, [x, 0, z], [x, -1.56, z - end * 0.22], 0.49, 0.29);
+        leg.rod('#633923', [x, -1.5, z - end * 0.22], [x, -3.04, z], 0.29, 0.19);
+        leg.oval(ink, [x, -3.08, z + 0.06], [0.26, 0.26, 0.37]);
       }
-      neck.oval(coat, [s * 0.69, 3.63, 1.43], [0.42, 1.07, 0.42], -0.38);
-      neck.oval(ink, [s * 0.65, 2.92, 2.11], [0.15, 0.17, 0.18]);
+      if (fawn) {
+        for (let j = -2; j <= 2; j++) {
+          const y = 4.32 + (j % 2 === 0 ? 0.21 : 0);
+          const z = j * 0.76;
+          const x = 1.45 * Math.sqrt(1 - ((y - 3.6) / 1.78) ** 2 - (z / 3.56) ** 2);
+          body.oval(ivory, [s * x, y, z], [0.1, 0.13, 0.17]);
+        }
+      }
+      neck.oval(coat, [s * 0.81, 3.63, 1.43], [0.46, 1.07, 0.42], -0.38);
+      neck.oval('#e79e77', [s * 0.83, 3.73, 1.65], [0.29, 0.73, 0.25], -0.38);
+      neck.oval(ink, [s * 0.77, 2.92, 2.46], [0.19, 0.22, 0.2]);
+      neck.oval(ivory, [s * 0.86, 3, 2.61], [0.055, 0.06, 0.055]);
       if (buck) {
         neck.rod('#ffdda2', [s * 0.47, 3.14, 1.6], [s * 1.24, 4.96, 1.13], 0.22, 0.1);
         neck.rod('#ffdda2', [s * 0.94, 4.22, 1.32], [s * 1.81, 5.05, 1.79], 0.17, 0.08);
@@ -392,9 +490,22 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
     }
     neck.rod(coat, [0, 0, 0], [0, 2.76, 1.55], 1.08, 0.68);
     neck.oval(coat, [0, 2.78, 1.94], [0.91, 0.98, 1.37], 0.25);
-    neck.oval('#41281f', [0, 2.45, 3.04], [0.49, 0.44, 0.46]);
+    neck.oval(ivory, [0, 2.41, 2.94], [0.6, 0.51, 0.57]);
+    neck.oval('#41281f', [0, 2.54, 3.35], [0.39, 0.31, 0.33]);
     attach(root, body);
-    return attach(root, neck, 0, 3.67, 1.87);
+    const head = attach(root, neck, 0, 3.67, 1.87);
+    const pairs = legs.map((pair) => attach(root, pair, 0, 3.32));
+    return (time, graze) => {
+      head.rotation.x = 0.08 + 1.49 * graze;
+      head.rotation.y = 0.29 * Math.sin(time * 0.86) * (1 - graze);
+      const stride = Math.sin(time * 1.65);
+      const lift = Math.cos(time * 1.65);
+      for (let j = 0; j < pairs.length; j++) {
+        const step = (j ? -1 : 1) * stride;
+        pairs[j].position.z = step * 0.24;
+        pairs[j].position.y = 3.32 + Math.max(0, j ? lift : -lift) * 0.14;
+      }
+    };
   }
 
   const shadowDisc = new THREE.CircleGeometry(1, 16).rotateX(-Math.PI / 2).scale(2.3, 1, 4.3);
@@ -562,7 +673,7 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
       const radius = 5 + rng();
       const [cx, cz] = findClearDeerCenter(rawCx, rawCz, radius);
       const phase = rng() * tau;
-      let neckMesh: THREE.Mesh | null = null;
+      let animateDeer: (time: number, graze: number) => void;
       let shadowMesh: THREE.Mesh | null = null;
       const root = actor('Mule deer', (t) => {
         const a = phase + t * 0.075;
@@ -570,9 +681,7 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
         const z = cz + radius * 0.7 * Math.cos(a);
         root.position.set(x, sampler.getHeight(x, z), z);
         root.rotation.y = Math.atan2(Math.cos(a), -0.7 * Math.sin(a));
-        if (neckMesh) {
-          neckMesh.rotation.x = 0.08 + 1.54 * THREE.MathUtils.smoothstep(Math.sin(t * 0.49 + phase), 0.14, 0.84);
-        }
+        animateDeer(t + phase, THREE.MathUtils.smoothstep(Math.sin(t * 0.49 + phase), 0.14, 0.84));
         if (shadowMesh) {
           const dx = Math.sin(root.rotation.y);
           const dz = Math.cos(root.rotation.y);
@@ -581,10 +690,12 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
         }
       });
       const model = new THREE.Group();
-      model.scale.setScalar(1.35);
+      const fawn = i === herd.length - 1;
+      model.scale.setScalar(fawn ? 0.91 : i < 2 ? 1.35 : 1.2);
       root.add(model);
-      neckMesh = deer(model, i < 2);
+      animateDeer = deer(model, i < 2, fawn);
       shadowMesh = new THREE.Mesh(shadowDisc, shadowMaterial);
+      if (fawn) shadowMesh.scale.setScalar(0.7);
       shadowMesh.position.y = 0.25;
       root.add(shadowMesh);
     }
@@ -592,7 +703,12 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
 
   const hawk = new Part();
   hawk.oval('#45291d', [0, 0, 0], [1.16, 1.15, 3.82]);
-  hawk.oval('#b54927', [0, 0, -3.39], [2.08, 0.44, 2.13]);
+  hawk.oval('#78452c', [0, 0.24, 2.64], [0.94, 0.96, 1.12]);
+  hawk.oval('#f0d7ac', [0, -0.56, 1.28], [1, 0.72, 2.04]);
+  for (const side of [-1, 1]) hawk.oval(ink, [side * 0.75, 0.45, 3.19], [0.2, 0.21, 0.2]);
+  for (let j = -2; j <= 2; j++) {
+    hawk.add(new THREE.IcosahedronGeometry(1, 1).scale(0.59, 0.22, 2.07).rotateY(-j * 0.19), j % 2 ? '#b54927' : '#ce6436', j * 0.61, 0, -3.7);
+  }
   hawk.oval('#edb13e', [0, -0.18, 3.24], [0.51, 0.44, 0.96]);
   const birdBody = hawk.geometry();
   const wings: THREE.BufferGeometry[] = [];
@@ -600,6 +716,10 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
     const wing = new Part();
     wing.oval('#623d29', [s * 3.24, 0, 0.36], [4.06, 0.61, 2.36]);
     wing.oval('#35241f', [s * 6.94, 0, -0.29], [3.56, 0.4, 1.84]);
+    for (let j = 0; j < 5; j++) {
+      const feather = new THREE.IcosahedronGeometry(1, 1).scale(2.22 - j * 0.12, 0.18, 0.48).rotateY(s * (0.21 * j - 0.16));
+      wing.add(feather, j % 2 ? '#402b24' : '#342422', s * (9.46 - j * 0.33), 0.06, 0.83 - j * 0.66);
+    }
     wings.push(wing.geometry());
   }
   for (let i = 0; i < 7; i++) {
@@ -647,6 +767,7 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
     // Sleek cat torso + creamy chest/belly
     body.oval(palette.coat, [0, 1.12, 0], [0.52, 0.54, 1.14]);
     body.oval(palette.belly, [0, 0.98, 0.52], [0.4, 0.38, 0.62]);
+    body.oval(palette.coat, [0, 1.49, 0.82], [0.39, 0.58, 0.39], 0.6);
     // Distinct back & flank stripes
     for (const sz of [-0.52, -0.05, 0.42]) {
       body.oval(palette.stripe, [0, 1.38, sz], [0.53, 0.24, 0.16]);
@@ -658,6 +779,8 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
     body.oval(palette.nose, [0, 1.72, 1.68], [0.1, 0.08, 0.08]);
     for (const s of [-1, 1]) {
       body.oval(ink, [s * 0.23, 1.88, 1.48], [0.09, 0.1, 0.08]);
+      body.oval(cream, [s * 0.24, 1.92, 1.55], [0.028, 0.03, 0.02]);
+      for (const dy of [-0.045, 0.045]) body.rod(cream, [s * 0.17, 1.67, 1.64], [s * 0.64, 1.67 + dy, 1.6], 0.015, 0.007);
       body.add(new THREE.ConeGeometry(0.24, 0.58, 4).rotateZ(-s * 0.22), palette.coat, s * 0.32, 2.32, 1.04);
       body.add(new THREE.ConeGeometry(0.13, 0.36, 4).rotateZ(-s * 0.22), palette.innerEar, s * 0.31, 2.28, 1.14);
     }
@@ -667,6 +790,8 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
     const tailPart = new Part();
     tailPart.rod(palette.coat, [0, 0, 0], [0, 0.92, -0.44], 0.15, 0.12);
     tailPart.rod(palette.stripe, [0, 0.92, -0.44], [0, 1.52, -0.18], 0.12, 0.09);
+    tailPart.oval(palette.stripe, [0, 0.92, -0.44], [0.13, 0.13, 0.13]);
+    tailPart.oval(palette.stripe, [0, 1.52, -0.18], [0.095, 0.1, 0.1]);
     const tail = attach(root, tailPart, 0, 1.32, -1.0);
 
     // Four nimble legs with cream paws
@@ -703,6 +828,8 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
       const wing = new Part();
       wing.oval(wingColor, [s * 0.52, 0.04, 0.16], [0.56, 0.06, 0.38], 0.08);
       wing.oval(accentColor, [s * 0.4, 0.03, -0.26], [0.42, 0.06, 0.29], -0.06);
+      wing.oval(ink, [s * 0.76, 0.082, 0.23], [0.16, 0.038, 0.14]);
+      wing.oval(accentColor, [s * 0.76, 0.11, 0.23], [0.085, 0.025, 0.08]);
       const mesh = attach(root, wing, s * 0.05, 0, 0);
       mesh.castShadow = false;
       wingMeshes.push(mesh);

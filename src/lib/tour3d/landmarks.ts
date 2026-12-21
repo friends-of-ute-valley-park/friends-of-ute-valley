@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computeDropStateInto, createRng, DropPhase, pointInPolygon } from './projection';
 import { alignSurfaces, drape, resolveUteArchPlacement, SurfaceBatch } from './trails';
 import type { DropState, OsmFeaturesData, TerrainSampler, TrailheadInfo, WorldLayerHandle, WorldPoint2D as Point } from './types';
@@ -1413,9 +1414,7 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
   const minArchGroundY = (lx: number, lz: number, rx: number, rz: number): number =>
     Math.min(archGroundY(lx, lz), archGroundY(lx - rx, lz), archGroundY(lx + rx, lz), archGroundY(lx, lz - rz), archGroundY(lx, lz + rz));
 
-  const archMat: LandmarkMaterial = lowPower
-    ? new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })
-    : new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.94, metalness: 0.0 });
+  const archMat: LandmarkMaterial = lowPower ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0.0 });
 
   interface SandstoneOpts {
     seed: number;
@@ -1563,7 +1562,7 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
 
-    const mesh = new THREE.Mesh(geo, archMat);
+    const mesh = new THREE.Mesh(toCreasedNormals(geo, Math.PI / 4), archMat);
     mesh.position.set(opts.x, opts.y, opts.z);
     mesh.rotation.set(opts.rotX ?? 0, opts.rotY ?? 0, opts.rotZ ?? 0);
     mesh.castShadow = true;
@@ -2160,7 +2159,7 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     [-1004, 514, 0.96],
   ];
   const shadeTrunkGeo = new THREE.CylinderGeometry(0.45, 0.68, 5.2, 6);
-  const shadeCrownGeo = new THREE.IcosahedronGeometry(1, 0);
+  const shadeCrownGeo = new THREE.IcosahedronGeometry(1, 1);
   const shadeColors = [0x4f8236, 0x5d923d, 0x447431];
   for (let i = 0; i < pvShadeTrees.length; i++) {
     const [tx, tz, sc] = pvShadeTrees[i];
