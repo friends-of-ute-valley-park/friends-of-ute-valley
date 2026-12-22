@@ -1,62 +1,59 @@
 ---
-import LeaveNoTrace from "@components/LeaveNoTrace.astro";
-import Layout from "@layouts/Layout.astro";
-import { parkHoursRulesRows } from "@/utils/date";
-import { Image } from "astro:assets";
-import trailRightOfWay from "../assets/images/trail-right-of-way.png";
+import LeaveNoTrace from '@components/LeaveNoTrace.astro';
+import Layout from '@layouts/Layout.astro';
+import { parkHoursRulesRows } from '@/utils/date';
+import { Image } from 'astro:assets';
+import trailRightOfWay from '../assets/images/trail-right-of-way.png';
 
 const parkRules = [
   {
-    code: "Code 9.9.410",
-    title: "Alcoholic beverages",
-    description: "Prohibited in all Colorado Springs City Parks by municipal ordinance.",
+    code: 'Code 9.9.410',
+    title: 'Alcoholic beverages',
+    description: 'Prohibited in all Colorado Springs City Parks by municipal ordinance.',
   },
   {
-    code: "Code 6.6.202",
-    title: "Smoking and vaping",
-    description: "Prohibited across all park property. No designated smoking areas exist inside Ute Valley Park.",
+    code: 'Code 6.6.202',
+    title: 'Smoking and vaping',
+    description: 'Prohibited across all park property. No designated smoking areas exist inside Ute Valley Park.',
   },
   {
-    code: "Code 9.9.301",
-    title: "Waste management",
-    description: "Pack out everything you carry in and properly dispose of all pet waste in trailhead receptacles.",
+    code: 'Code 9.9.301',
+    title: 'Waste management',
+    description: 'Pack out everything you carry in and properly dispose of all pet waste in trailhead receptacles.',
   },
   {
-    code: "Code 9.9.302",
-    title: "Leash requirement",
-    description: "All pets must remain on a physical hand-held leash. There are no off-leash areas inside Ute Valley Park.",
+    code: 'Code 9.9.302',
+    title: 'Leash requirement',
+    description: 'All pets must remain on a physical hand-held leash. There are no off-leash areas inside Ute Valley Park.',
   },
   {
-    code: "Park Ordinance",
-    title: "Open fires and grills",
-    description: "Open fires and charcoal grills are prohibited. Propane stoves may be used only on hard paved surfaces.",
+    code: 'Park Ordinance',
+    title: 'Open fires and grills',
+    description: 'Open fires and charcoal grills are prohibited. Propane stoves may be used only on hard paved surfaces.',
   },
   {
-    code: "Park Ordinance",
-    title: "Natural feature protection",
-    description: "It is unlawful to injure, deface, dig, or remove any park soil, rocks, trees, wildflowers, or structures.",
+    code: 'Park Ordinance',
+    title: 'Natural feature protection',
+    description: 'It is unlawful to injure, deface, dig, or remove any park soil, rocks, trees, wildflowers, or structures.',
   },
 ];
 
 const additionalRestrictions = [
-  "Motorized vehicles (ATVs, dirt bikes, electric motorcycles, golf carts) are prohibited on all trails, turf, and restricted access roads.",
-  "Amplified audio equipment requires a city noise permit issued by the Colorado Springs Police Department (Ref: 9-8-101).",
-  "Posting unauthorized signs or hanging banners on trailhead kiosks or vegetation is prohibited.",
-  "Attaching ropes, slacklines, hammocks, or wires to any tree or plant is prohibited.",
+  'Motorized vehicles (ATVs, dirt bikes, electric motorcycles, golf carts) are prohibited on all trails, turf, and restricted access roads.',
+  'Amplified audio equipment requires a city noise permit issued by the Colorado Springs Police Department (Ref: 9-8-101).',
+  'Posting unauthorized signs or hanging banners on trailhead kiosks or vegetation is prohibited.',
+  'Attaching ropes, slacklines, hammocks, or wires to any tree or plant is prohibited.',
 ];
 
 const etiquettePoints = [
-  "Stay on designated trails and respect fenced restoration closures.",
-  "Hikers and bikers moving downhill yield to uphill travelers.",
-  "Bicyclists yield to all hikers and equestrians.",
-  "Slow down, announce yourself clearly before passing on the left, and expect two-way traffic.",
+  'Stay on designated trails and respect fenced restoration closures.',
+  'Hikers and bikers moving downhill yield to uphill travelers.',
+  'Bicyclists yield to all hikers and equestrians.',
+  'Slow down, announce yourself clearly before passing on the left, and expect two-way traffic.',
 ];
 ---
 
-<Layout
-  title="Rules"
-  description="Review Ute Valley Park rules and city ordinances including leash laws, park hours, trail etiquette, and safety requirements."
->
+<Layout title="Rules" description="Review Ute Valley Park rules and city ordinances including leash laws, park hours, trail etiquette, and safety requirements.">
   <div class="page rules-page">
     <!-- Masthead Utility Hero -->
     <section class="subpage-hero" aria-labelledby="rules-hero-title">
@@ -78,7 +75,9 @@ const etiquettePoints = [
                 <li>Emergencies: Call 911</li>
                 <li>CSPD non-emergency: 719-444-7000</li>
                 <li>
-                  <a href="/leavenotrace/dogs/" class="text-link">Dog leash policy</a>
+                  <a href="/leavenotrace/dogs/" class="text-link">
+                    Dog leash policy
+                  </a>
                 </li>
               </ul>
             </aside>
@@ -90,35 +89,36 @@ const etiquettePoints = [
     <!-- Essential Hours & Key Policies -->
     <section class="page-section page-section--surface" aria-labelledby="essentials-title">
       <div class="page-section__inner">
-        <h2 id="essentials-title" class="sr-only">Park hours and essential policies</h2>
+        <h2 id="essentials-title" class="sr-only">
+          Park hours and essential policies
+        </h2>
         <div class="summary-grid feature-grid feature-grid--three">
           <div class="rules-summary-card">
             <h3>Seasonal park hours</h3>
             <dl class="rows">
-              {
-                parkHoursRulesRows.map(({ label, hours }) => (
-                  <div>
-                    <dt>{label}</dt>
-                    <dd>{hours}</dd>
-                  </div>
-                ))
-              }
+              {parkHoursRulesRows.map(({ label, hours }) => (
+                <div>
+                  <dt>{label}</dt>
+                  <dd>{hours}</dd>
+                </div>
+              ))}
             </dl>
           </div>
 
           <div class="rules-summary-card">
             <h3>Dogs on leash</h3>
             <p>
-              Dogs must remain physically leashed everywhere in Ute Valley Park. Review our{" "}
-              <a href="/leavenotrace/dogs/" class="text-link">dog etiquette guide</a> for nearby fenced dog parks.
+              Dogs must remain physically leashed everywhere in Ute Valley Park. Review our{' '}
+              <a href="/leavenotrace/dogs/" class="text-link">
+                dog etiquette guide
+              </a>{' '}
+              for nearby fenced dog parks.
             </p>
           </div>
 
           <div class="rules-summary-card">
             <h3>Fire and smoke safety</h3>
-            <p>
-              Smoking, vaping, open campfires, fireworks, and charcoal grills are prohibited throughout the open space year-round.
-            </p>
+            <p>Smoking, vaping, open campfires, fireworks, and charcoal grills are prohibited throughout the open space year-round.</p>
           </div>
         </div>
       </div>
@@ -131,27 +131,25 @@ const etiquettePoints = [
           <h2 id="ordinances-title" class="folio-rule-header__title">
             Municipal ordinances.
           </h2>
-          <p class="folio-rule-header__deck">
-            Key city park codes governing visitor conduct, resource protection, and safety.
-          </p>
+          <p class="folio-rule-header__deck">Key city park codes governing visitor conduct, resource protection, and safety.</p>
         </div>
 
         <div class="ordinance-grid feature-grid feature-grid--two feature-grid--three">
-          {
-            parkRules.map((rule) => (
-              <article class="ordinance-card">
-                <p class="ordinance-code">{rule.code}</p>
-                <h3>{rule.title}</h3>
-                <p>{rule.description}</p>
-              </article>
-            ))
-          }
+          {parkRules.map((rule) => (
+            <article class="ordinance-card">
+              <p class="ordinance-code">{rule.code}</p>
+              <h3>{rule.title}</h3>
+              <p>{rule.description}</p>
+            </article>
+          ))}
         </div>
 
         <div class="additional-rules editorial-folio">
           <h3>Additional city restrictions</h3>
           <ul>
-            {additionalRestrictions.map((item) => <li>{item}</li>)}
+            {additionalRestrictions.map((item) => (
+              <li>{item}</li>
+            ))}
           </ul>
         </div>
       </div>
@@ -164,21 +162,17 @@ const etiquettePoints = [
           <div class="copy">
             <span class="amber-bar" aria-hidden="true"></span>
             <h2 id="etiquette-title">Trail right of way.</h2>
-            <p class="etiquette-intro">
-              Hikers, trail runners, and mountain bikers share narrow sandstone corridors across all 37 trails in the park.
-            </p>
+            <p class="etiquette-intro">Hikers, trail runners, and mountain bikers share narrow sandstone corridors across all 37 trails in the park.</p>
             <ul>
-              {etiquettePoints.map((point) => <li>{point}</li>)}
+              {etiquettePoints.map((point) => (
+                <li>{point}</li>
+              ))}
             </ul>
           </div>
 
           <div class="diagram-wrap">
             <div class="diagram">
-              <Image
-                src={trailRightOfWay}
-                alt="Trail right of way diagram showing how cyclists yield to hikers and horses"
-                class="diagram-img"
-              />
+              <Image src={trailRightOfWay} alt="Trail right of way diagram showing how cyclists yield to hikers and horses" class="diagram-img" />
             </div>
           </div>
         </div>

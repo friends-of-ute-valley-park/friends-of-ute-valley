@@ -12,13 +12,7 @@ import {
   truncateText,
   type JsonLdNode,
 } from '@/utils/seo';
-import {
-  buildSocialCardImageUrl,
-  getStaticSocialCardSpec,
-  SOCIAL_CARD_HEIGHT,
-  SOCIAL_CARD_WIDTH,
-  type SocialCardSpec,
-} from '@/utils/socialCardSpec';
+import { buildSocialCardImageUrl, getStaticSocialCardSpec, SOCIAL_CARD_HEIGHT, SOCIAL_CARD_WIDTH, type SocialCardSpec } from '@/utils/socialCardSpec';
 
 export interface Props {
   title: string;
@@ -33,18 +27,7 @@ export interface Props {
   isHome?: boolean;
 }
 
-const {
-  title,
-  description = DEFAULT_DESCRIPTION,
-  ogType = 'website',
-  ogTitle,
-  ogDescription,
-  socialCard,
-  publishedTime,
-  jsonLd = [],
-  noindex = false,
-  isHome = false,
-} = Astro.props;
+const { title, description = DEFAULT_DESCRIPTION, ogType = 'website', ogTitle, ogDescription, socialCard, publishedTime, jsonLd = [], noindex = false, isHome = false } = Astro.props;
 
 const canonicalUrl = buildCanonicalUrl(Astro.url.pathname);
 const resolvedCard = socialCard ?? getStaticSocialCardSpec(resolveSocialCardSlug(Astro.url.pathname));

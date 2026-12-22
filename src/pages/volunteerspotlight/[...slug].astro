@@ -1,16 +1,16 @@
 ---
-import { getCollection, render } from "astro:content";
-import Layout from "@layouts/Layout.astro";
-import { buildBreadcrumbJsonLd } from "@/utils/seo";
-import { buildVolunteerSpotlightCardSpec } from "@/utils/socialCardCatalog";
-import { Picture } from "astro:assets";
-import type { CollectionEntry } from "astro:content";
+import { getCollection, render } from 'astro:content';
+import Layout from '@layouts/Layout.astro';
+import { buildBreadcrumbJsonLd } from '@/utils/seo';
+import { buildVolunteerSpotlightCardSpec } from '@/utils/socialCardCatalog';
+import { Picture } from 'astro:assets';
+import type { CollectionEntry } from 'astro:content';
 
-import InstagramIcon from "~icons/mdi/instagram";
-import WebsiteIcon from "~icons/mdi/computer";
+import InstagramIcon from '~icons/mdi/instagram';
+import WebsiteIcon from '~icons/mdi/computer';
 
 export async function getStaticPaths() {
-  const volunteerSpotlights = await getCollection("volunteer-spotlight");
+  const volunteerSpotlights = await getCollection('volunteer-spotlight');
   return volunteerSpotlights.map((entry) => ({
     params: { slug: entry.id },
     props: { entry },
@@ -18,7 +18,7 @@ export async function getStaticPaths() {
 }
 
 interface Props {
-  entry: CollectionEntry<"volunteer-spotlight">;
+  entry: CollectionEntry<'volunteer-spotlight'>;
 }
 
 const { entry } = Astro.props;
@@ -26,72 +26,50 @@ const { Content } = await render(entry);
 const socialCard = await buildVolunteerSpotlightCardSpec(entry);
 const spotlightJsonLd = [
   buildBreadcrumbJsonLd([
-    { name: "Home", path: "/" },
-    { name: "Volunteer Spotlight", path: "/volunteerspotlight/" },
+    { name: 'Home', path: '/' },
+    { name: 'Volunteer Spotlight', path: '/volunteerspotlight/' },
     { name: entry.data.name, path: `/volunteerspotlight/${entry.id}/` },
   ]),
 ];
 ---
 
-<Layout
-  title={`Volunteer Spotlight: ${entry.data.name}`}
-  description={entry.data.intro}
-  ogType="article"
-  socialCard={socialCard}
-  jsonLd={spotlightJsonLd}
->
+<Layout title={`Volunteer Spotlight: ${entry.data.name}`} description={entry.data.intro} ogType="article" socialCard={socialCard} jsonLd={spotlightJsonLd}>
   <div class="page spotlight-detail">
     <!-- Record Detail Hero -->
     <section class="subpage-hero" aria-labelledby="spotlight-entry-title">
       <div class="subpage-hero__inner">
         <div class="subpage-hero__masthead">
-          <a href="/volunteerspotlight/" class="subpage-hero__back">← Volunteer spotlight archive</a>
+          <a href="/volunteerspotlight/" class="subpage-hero__back">
+            ← Volunteer spotlight archive
+          </a>
           <div class="subpage-hero__split subpage-hero__split--masthead">
             <div class="subpage-hero__copy">
               <p class="subpage-hero__record-meta">Volunteer Spotlight</p>
               <h1 id="spotlight-entry-title" class="subpage-hero__title">
                 {entry.data.name}
               </h1>
-              <p class="subpage-hero__deck">
-                {entry.data.intro}
-              </p>
+              <p class="subpage-hero__deck">{entry.data.intro}</p>
             </div>
 
-            {
-              (entry.data.instagram || entry.data.website) && (
-                <aside class="subpage-hero__aside-box" aria-label="Volunteer links">
-                  <h2 class="subpage-hero__aside-title">Connect</h2>
-                  <div class="socials">
-                    {
-                      entry.data.instagram && (
-                        <a
-                          href={"https://instagram.com/" + entry.data.instagram}
-                          target="_blank"
-                          rel="noopener noreferrer nofollow"
-                          class="social-item"
-                        >
-                          <InstagramIcon class="icon" aria-hidden="true" />
-                          <span>@{entry.data.instagram}</span>
-                        </a>
-                      )
-                    }
-                    {
-                      entry.data.website && (
-                        <a
-                          href={entry.data.website}
-                          target="_blank"
-                          rel="noopener noreferrer nofollow"
-                          class="social-item"
-                        >
-                          <WebsiteIcon class="icon" aria-hidden="true" />
-                          <span>Personal website</span>
-                        </a>
-                      )
-                    }
-                  </div>
-                </aside>
-              )
-            }
+            {(entry.data.instagram || entry.data.website) && (
+              <aside class="subpage-hero__aside-box" aria-label="Volunteer links">
+                <h2 class="subpage-hero__aside-title">Connect</h2>
+                <div class="socials">
+                  {entry.data.instagram && (
+                    <a href={'https://instagram.com/' + entry.data.instagram} target="_blank" rel="noopener noreferrer nofollow" class="social-item">
+                      <InstagramIcon class="icon" aria-hidden="true" />
+                      <span>@{entry.data.instagram}</span>
+                    </a>
+                  )}
+                  {entry.data.website && (
+                    <a href={entry.data.website} target="_blank" rel="noopener noreferrer nofollow" class="social-item">
+                      <WebsiteIcon class="icon" aria-hidden="true" />
+                      <span>Personal website</span>
+                    </a>
+                  )}
+                </div>
+              </aside>
+            )}
           </div>
         </div>
       </div>
@@ -108,25 +86,23 @@ const spotlightJsonLd = [
           </div>
 
           <aside class="article-layout__aside photos">
-            {
-              entry.data.images.map((image, i) => (
-                <div class="article-photo-card photo">
-                  <div class="photo-box">
-                    <Picture
-                      src={image.image}
-                      formats={["avif"]}
-                      fallbackFormat="webp"
-                      alt={`${entry.data.name} action photo ${i + 1}`}
-                      width={800}
-                      height={800}
-                      widths={[400, 800, 1200]}
-                      sizes="(min-width: 64rem) 40vw, 94vw"
-                      class="photo-image"
-                    />
-                  </div>
+            {entry.data.images.map((image, i) => (
+              <div class="article-photo-card photo">
+                <div class="photo-box">
+                  <Picture
+                    src={image.image}
+                    formats={['avif']}
+                    fallbackFormat="webp"
+                    alt={`${entry.data.name} action photo ${i + 1}`}
+                    width={800}
+                    height={800}
+                    widths={[400, 800, 1200]}
+                    sizes="(min-width: 64rem) 40vw, 94vw"
+                    class="photo-image"
+                  />
                 </div>
-              ))
-            }
+              </div>
+            ))}
           </aside>
         </div>
       </div>

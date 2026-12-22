@@ -9,16 +9,16 @@ export interface Props {
 
 const { title, image, publishedOn, href, previewText } = Astro.props;
 
-import { Picture } from "astro:assets";
-import { formatShortMonthDayYear } from "@/utils/date";
+import { Picture } from 'astro:assets';
+import { formatShortMonthDayYear } from '@/utils/date';
 ---
 
-<a href={"/news/" + href} class="news-teaser">
+<a href={'/news/' + href} class="news-teaser">
   <article class="news-teaser__card">
     <div class="media media-frame media-zoom-frame">
       <Picture
         src={image}
-        formats={["avif"]}
+        formats={['avif']}
         fallbackFormat="webp"
         width={480}
         height={300}
@@ -33,12 +33,8 @@ import { formatShortMonthDayYear } from "@/utils/date";
       <time class="date" datetime={publishedOn.toISOString()}>
         {formatShortMonthDayYear(publishedOn)}
       </time>
-      <h3 class="title card-title">
-        {title}
-      </h3>
-      <p class="preview">
-        {previewText}
-      </p>
+      <h3 class="title card-title">{title}</h3>
+      <p class="preview">{previewText}</p>
       <span class="read-link">Read dispatch →</span>
     </div>
   </article>

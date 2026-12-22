@@ -1,42 +1,42 @@
 ---
-import Layout from "@layouts/Layout.astro";
-import { buildBreadcrumbJsonLd } from "@/utils/seo";
+import Layout from '@layouts/Layout.astro';
+import { buildBreadcrumbJsonLd } from '@/utils/seo';
 
 const domainFacts = [
   {
-    label: "Organization",
-    value: "Friends of Ute Valley Park",
+    label: 'Organization',
+    value: 'Friends of Ute Valley Park',
   },
   {
-    label: "Official domain",
-    value: "fuvp.org",
+    label: 'Official domain',
+    value: 'fuvp.org',
   },
   {
-    label: "Charity ID / EIN",
-    value: "42-2107142",
+    label: 'Charity ID / EIN',
+    value: '42-2107142',
   },
   {
-    label: "Physical street address",
-    value: "5780 Linger Way, Colorado Springs, CO 80919",
+    label: 'Physical street address',
+    value: '5780 Linger Way, Colorado Springs, CO 80919',
   },
   {
-    label: "IRS classification",
-    value: "501(c)(3) public charity",
+    label: 'IRS classification',
+    value: '501(c)(3) public charity',
   },
   {
-    label: "Website",
-    value: "https://fuvp.org",
+    label: 'Website',
+    value: 'https://fuvp.org',
   },
   {
-    label: "Official contact",
-    value: "contact@fuvp.org",
+    label: 'Official contact',
+    value: 'contact@fuvp.org',
   },
 ];
 const domainJsonLd = [
   buildBreadcrumbJsonLd([
-    { name: "Home", path: "/" },
-    { name: "About", path: "/about/" },
-    { name: "Official Organization Domain", path: "/about/official-organization-domain/" },
+    { name: 'Home', path: '/' },
+    { name: 'About', path: '/about/' },
+    { name: 'Official Organization Domain', path: '/about/official-organization-domain/' },
   ]),
 ];
 ---
@@ -44,8 +44,7 @@ const domainJsonLd = [
 <Layout
   title="Official Organization Domain"
   description="Confirmation that fuvp.org is the official domain used by Friends of Ute Valley Park for its public website and organizational email."
-  jsonLd={domainJsonLd}
->
+  jsonLd={domainJsonLd}>
   <div class="page organization-domain-page">
     <!-- Masthead Utility Hero -->
     <section class="subpage-hero" aria-labelledby="domain-hero-title">
@@ -56,9 +55,7 @@ const domainJsonLd = [
               <h1 id="domain-hero-title" class="subpage-hero__title">
                 Official organization domain.
               </h1>
-              <p class="subpage-hero__deck">
-                Public confirmation of the legal identity, IRS exempt classification, and official internet domain of Friends of Ute Valley Park.
-              </p>
+              <p class="subpage-hero__deck">Public confirmation of the legal identity, IRS exempt classification, and official internet domain of Friends of Ute Valley Park.</p>
             </div>
 
             <aside class="subpage-hero__aside-box" aria-label="Primary identifiers">
@@ -88,41 +85,34 @@ const domainJsonLd = [
               </p>
 
               <p>
-                Friends of Ute Valley Park is recognized by the Internal Revenue Service as exempt from federal income tax under Internal Revenue Code Section 501(c)(3). The organization's Employer Identification Number is <strong>42-2107142</strong>.
+                Friends of Ute Valley Park is recognized by the Internal Revenue Service as exempt from federal income tax under Internal Revenue Code Section 501(c)(3). The organization's Employer
+                Identification Number is <strong>42-2107142</strong>.
               </p>
 
-              <p>
-                The IRS determination letter is dated May 6, 2026, with an effective exemption date of April 28, 2026, and classifies Friends of Ute Valley Park as a public charity.
-              </p>
+              <p>The IRS determination letter is dated May 6, 2026, with an effective exemption date of April 28, 2026, and classifies Friends of Ute Valley Park as a public charity.</p>
 
               <p>
-                Mission statement: Friends of Ute Valley Park maintains, preserves, and provides education for Ute Valley Park through volunteer trail maintenance, park stewardship, cleanup and restoration projects, public education, and advocacy for this Colorado Springs open space.
+                Mission statement: Friends of Ute Valley Park maintains, preserves, and provides education for Ute Valley Park through volunteer trail maintenance, park stewardship, cleanup and
+                restoration projects, public education, and advocacy for this Colorado Springs open space.
               </p>
             </div>
 
             <div class="confirmation__actions">
-              <a
-                href="/documents/fuvp-irs-determination-letter-redacted.pdf"
-                class="button button--brand"
-              >
+              <a href="/documents/fuvp-irs-determination-letter-redacted.pdf" class="button button--brand">
                 Download IRS determination letter
               </a>
-              <span>
-                Public copy redacts personal addressee and IRS staff identifier.
-              </span>
+              <span>Public copy redacts personal addressee and IRS staff identifier.</span>
             </div>
           </div>
         </article>
 
         <dl class="domain-facts feature-grid" aria-label="Organization domain details">
-          {
-            domainFacts.map((fact) => (
-              <div class="domain-fact">
-                <dt>{fact.label}</dt>
-                <dd>{fact.value}</dd>
-              </div>
-            ))
-          }
+          {domainFacts.map((fact) => (
+            <div class="domain-fact">
+              <dt>{fact.label}</dt>
+              <dd>{fact.value}</dd>
+            </div>
+          ))}
         </dl>
 
         <div class="verification-note editorial-folio">
@@ -130,8 +120,10 @@ const domainJsonLd = [
             <div>
               <p class="address-title">Physical street address</p>
               <p>
-                Friends of Ute Valley Park<br />
-                5780 Linger Way<br />
+                Friends of Ute Valley Park
+                <br />
+                5780 Linger Way
+                <br />
                 Colorado Springs, CO 80919
               </p>
             </div>
@@ -139,8 +131,10 @@ const domainJsonLd = [
             <div>
               <p class="address-title">Mailing address</p>
               <p>
-                Friends of Ute Valley Park<br />
-                PO Box 50122<br />
+                Friends of Ute Valley Park
+                <br />
+                PO Box 50122
+                <br />
                 Colorado Springs, CO 80919
               </p>
             </div>

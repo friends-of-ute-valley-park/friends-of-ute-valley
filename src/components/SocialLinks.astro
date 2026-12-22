@@ -13,17 +13,12 @@ const { variant = 'buttons' } = Astro.props;
 const isInline = variant === 'inline';
 const Wrapper = isInline ? 'span' : 'div';
 
-const socialLinkRegistry: Record<
-  SocialLinkIconKey,
-  { Icon: typeof FacebookIcon; tone: string }
-> = {
+const socialLinkRegistry: Record<SocialLinkIconKey, { Icon: typeof FacebookIcon; tone: string }> = {
   facebook: { Icon: FacebookIcon, tone: 'link brand' },
   instagram: { Icon: InstagramIcon, tone: 'link accent' },
 };
 
-const socialLinks = (await getCollection('social-links'))
-  .filter((entry) => !isInline || entry.data.showInline)
-  .sort(byPriorityAsc);
+const socialLinks = (await getCollection('social-links')).filter((entry) => !isInline || entry.data.showInline).sort(byPriorityAsc);
 ---
 
 <Wrapper class:list={['social-links', isInline ? 'social-links is-inline' : 'social-links is-buttons']}>
@@ -32,14 +27,9 @@ const socialLinks = (await getCollection('social-links'))
     return (
       <a
         href={entry.data.link}
-        class:list={[
-          'link',
-          isInline ? 'link inline' : 'link button',
-          !isInline && tone,
-        ]}
+        class:list={['link', isInline ? 'link inline' : 'link button', !isInline && tone]}
         target={isInline ? undefined : '_blank'}
-        rel={isInline ? undefined : 'noopener noreferrer nofollow'}
-      >
+        rel={isInline ? undefined : 'noopener noreferrer nofollow'}>
         <span class="label sr-only">{entry.data.title}</span>
         <Icon class={isInline ? 'icon icon inline' : 'icon'} aria-hidden="true" />
       </a>

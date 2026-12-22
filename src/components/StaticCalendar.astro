@@ -1,7 +1,7 @@
 ---
-import { isDateInList } from "../utils/date";
+import { isDateInList } from '../utils/date';
 
-type CalendarEventType = "public" | "company";
+type CalendarEventType = 'public' | 'company';
 
 type CalendarEvent = {
   date: string;
@@ -12,94 +12,77 @@ type CalendarEvent = {
 
 // Includes tentative dates before individual event entries are published.
 const calendarEvents: CalendarEvent[] = [
-  { date: "2026-05-20", type: "public", title: "Public volunteer event" },
-  { date: "2026-06-03", type: "public", title: "Public volunteer event" },
-  { date: "2026-06-17", type: "public", title: "Public volunteer event" },
-  { date: "2026-07-08", type: "public", title: "Public volunteer event" },
-  { date: "2026-07-15", type: "public", title: "Public volunteer event" },
-  { date: "2026-08-05", type: "public", title: "Public volunteer event" },
-  { date: "2026-08-19", type: "public", title: "Public volunteer event" },
-  { date: "2026-09-02", type: "public", title: "Public volunteer event" },
-  { date: "2026-09-19", type: "public", title: "Public volunteer event" },
-  { date: "2026-10-31", type: "public", title: "Friends of Ute Valley Park Trail Work Volunteer Day" },
+  { date: '2026-05-20', type: 'public', title: 'Public volunteer event' },
+  { date: '2026-06-03', type: 'public', title: 'Public volunteer event' },
+  { date: '2026-06-17', type: 'public', title: 'Public volunteer event' },
+  { date: '2026-07-08', type: 'public', title: 'Public volunteer event' },
+  { date: '2026-07-15', type: 'public', title: 'Public volunteer event' },
+  { date: '2026-08-05', type: 'public', title: 'Public volunteer event' },
+  { date: '2026-08-19', type: 'public', title: 'Public volunteer event' },
+  { date: '2026-09-02', type: 'public', title: 'Public volunteer event' },
+  { date: '2026-09-19', type: 'public', title: 'Public volunteer event' },
+  { date: '2026-10-31', type: 'public', title: 'Friends of Ute Valley Park Trail Work Volunteer Day' },
   {
-    date: "2026-05-18",
-    type: "company",
-    title: "Company volunteer event",
-    companyName: "Entegris",
+    date: '2026-05-18',
+    type: 'company',
+    title: 'Company volunteer event',
+    companyName: 'Entegris',
   },
   {
-    date: "2026-06-26",
-    type: "company",
-    title: "Company volunteer event",
-    companyName: "Orthopedic Rehabilitation Associates",
+    date: '2026-06-26',
+    type: 'company',
+    title: 'Company volunteer event',
+    companyName: 'Orthopedic Rehabilitation Associates',
   },
   {
-    date: "2026-08-01",
-    type: "company",
-    title: "Company volunteer event",
-    companyName: "Trail Sisters",
+    date: '2026-08-01',
+    type: 'company',
+    title: 'Company volunteer event',
+    companyName: 'Trail Sisters',
   },
 ];
 
 const toLocalDate = (dateString: string) => {
-  const [year, month, day] = dateString.split("-").map(Number);
+  const [year, month, day] = dateString.split('-').map(Number);
   return new Date(year, month - 1, day);
 };
 
 const volunteerEventDates = calendarEvents.map((event) => toLocalDate(event.date));
-const currentYear =
-  calendarEvents.length > 0
-    ? toLocalDate(calendarEvents[0].date).getFullYear()
-    : new Date().getFullYear();
+const currentYear = calendarEvents.length > 0 ? toLocalDate(calendarEvents[0].date).getFullYear() : new Date().getFullYear();
 const allMonths = [
-  { label: "April", monthIndex: 3 },
-  { label: "May", monthIndex: 4 },
-  { label: "June", monthIndex: 5 },
-  { label: "July", monthIndex: 6 },
-  { label: "August", monthIndex: 7 },
-  { label: "September", monthIndex: 8 },
-  { label: "October", monthIndex: 9 },
+  { label: 'April', monthIndex: 3 },
+  { label: 'May', monthIndex: 4 },
+  { label: 'June', monthIndex: 5 },
+  { label: 'July', monthIndex: 6 },
+  { label: 'August', monthIndex: 7 },
+  { label: 'September', monthIndex: 8 },
+  { label: 'October', monthIndex: 9 },
 ];
 
 const eventMonthIndexes = volunteerEventDates.map((date) => date.getMonth());
-const firstVisibleMonth =
-  eventMonthIndexes.length > 0 ? Math.min(...eventMonthIndexes) : 3;
-const lastVisibleMonth =
-  eventMonthIndexes.length > 0 ? Math.max(...eventMonthIndexes) : 8;
+const firstVisibleMonth = eventMonthIndexes.length > 0 ? Math.min(...eventMonthIndexes) : 3;
+const lastVisibleMonth = eventMonthIndexes.length > 0 ? Math.max(...eventMonthIndexes) : 8;
 
-const months = allMonths.filter(
-  ({ monthIndex }) =>
-    monthIndex >= firstVisibleMonth && monthIndex <= lastVisibleMonth,
-);
+const months = allMonths.filter(({ monthIndex }) => monthIndex >= firstVisibleMonth && monthIndex <= lastVisibleMonth);
 
 const getDaysInMonth = (year: number, month: number) => {
   const dayCount = new Date(year, month + 1, 0).getDate();
 
-  return Array.from(
-    { length: dayCount },
-    (_, dayIndex) => new Date(year, month, dayIndex + 1),
-  );
+  return Array.from({ length: dayCount }, (_, dayIndex) => new Date(year, month, dayIndex + 1));
 };
 
-const getCalendarEvent = (date: Date) =>
-  calendarEvents.find((event) => isDateInList(date, [toLocalDate(event.date)]));
+const getCalendarEvent = (date: Date) => calendarEvents.find((event) => isDateInList(date, [toLocalDate(event.date)]));
 
-const getEventLabel = (event: CalendarEvent) =>
-  event.companyName ? `${event.title}: ${event.companyName}` : event.title;
+const getEventLabel = (event: CalendarEvent) => (event.companyName ? `${event.title}: ${event.companyName}` : event.title);
 ---
 
 <div class="static-calendar l-container">
   <div class="folio-rule-header header-wrap">
     <div class="header">
-      <h2 class="folio-rule-header__title">
-        Posted workdays for {currentYear}.
-      </h2>
+      <h2 class="folio-rule-header__title">Posted workdays for {currentYear}.</h2>
 
       <div class="intro">
-        <p class="intro-copy">
-          Highlighted dates mark public volunteer sessions and company stewardship days. Company workdays are scheduled separately and are not open to public sign-up.
-        </p>
+        <p class="intro-copy">Highlighted dates mark public volunteer sessions and company stewardship days. Company workdays are scheduled separately and are not open to public sign-up.</p>
         <div class="legend">
           <div>
             <span class="legend-swatch public" aria-hidden="true"></span>
@@ -115,68 +98,49 @@ const getEventLabel = (event: CalendarEvent) =>
   </div>
 
   <div class="months feature-grid feature-grid--two feature-grid--three-xl">
-    {
-      months.map(({ label, monthIndex }) => {
-        const daysInMonth = getDaysInMonth(currentYear, monthIndex);
-        const firstDayOfWeek = daysInMonth[0].getDay();
+    {months.map(({ label, monthIndex }) => {
+      const daysInMonth = getDaysInMonth(currentYear, monthIndex);
+      const firstDayOfWeek = daysInMonth[0].getDay();
 
-        return (
-          <div class="month">
-            <h3>{label}</h3>
-            <div class="grid">
-              {["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].map((day) => (
-                <div class="weekday">{day}</div>
-              ))}
+      return (
+        <div class="month">
+          <h3>{label}</h3>
+          <div class="grid">
+            {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((day) => (
+              <div class="weekday">{day}</div>
+            ))}
 
-              {Array.from({ length: firstDayOfWeek }).map(() => (
-                <div class="day blank" />
-              ))}
+            {Array.from({ length: firstDayOfWeek }).map(() => (
+              <div class="day blank" />
+            ))}
 
-              {daysInMonth.map((day) => {
-                const calendarEvent = getCalendarEvent(day);
-                const isVolunteerDay = Boolean(calendarEvent);
-                const isCompanyEvent = calendarEvent?.type === "company";
-                const eventLabel = calendarEvent ? getEventLabel(calendarEvent) : undefined;
+            {daysInMonth.map((day) => {
+              const calendarEvent = getCalendarEvent(day);
+              const isVolunteerDay = Boolean(calendarEvent);
+              const isCompanyEvent = calendarEvent?.type === 'company';
+              const eventLabel = calendarEvent ? getEventLabel(calendarEvent) : undefined;
 
-                return (
-                  <div
-                    class:list={[
-                      "day",
-                      !isVolunteerDay && "empty",
-                      isVolunteerDay && !isCompanyEvent && "public",
-                      isCompanyEvent && "company",
-                    ]}
-                    title={isCompanyEvent ? eventLabel : undefined}
-                    aria-label={eventLabel}
-                  >
-                    <span
-                      class:list={[
-                        "day-number",
-                        isVolunteerDay && !isCompanyEvent
-                          ? "public"
-                          : isCompanyEvent
-                          ? "company"
-                          : "empty",
-                      ]}
-                    >
-                      {day.getDate()}
-                    </span>
-                    {isVolunteerDay && !isCompanyEvent && <div class="event-outline public" />}
-                    {isCompanyEvent && <div class="event-outline company" />}
-                  </div>
-                );
-              })}
+              return (
+                <div
+                  class:list={['day', !isVolunteerDay && 'empty', isVolunteerDay && !isCompanyEvent && 'public', isCompanyEvent && 'company']}
+                  title={isCompanyEvent ? eventLabel : undefined}
+                  aria-label={eventLabel}>
+                  <span class:list={['day-number', isVolunteerDay && !isCompanyEvent ? 'public' : isCompanyEvent ? 'company' : 'empty']}>{day.getDate()}</span>
+                  {isVolunteerDay && !isCompanyEvent && <div class="event-outline public" />}
+                  {isCompanyEvent && <div class="event-outline company" />}
+                </div>
+              );
+            })}
 
-              {Array.from({
-                length: (7 - ((daysInMonth.length + firstDayOfWeek) % 7)) % 7,
-              }).map(() => (
-                <div class="day blank" />
-              ))}
-            </div>
+            {Array.from({
+              length: (7 - ((daysInMonth.length + firstDayOfWeek) % 7)) % 7,
+            }).map(() => (
+              <div class="day blank" />
+            ))}
           </div>
-        );
-      })
-    }
+        </div>
+      );
+    })}
   </div>
 </div>
 

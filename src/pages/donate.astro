@@ -1,54 +1,51 @@
 ---
-import { Picture } from "astro:assets";
-import ContactForm from "../components/ContactForm.vue";
-import ZeffyDonationEmbed from "../components/ZeffyDonationEmbed.astro";
-import Layout from "../layouts/Layout.astro";
-import CheckBadgeIcon from "~icons/heroicons/check-badge";
-import BankTransferIcon from "~icons/mdi/bank-transfer";
-import BriefcaseCheckIcon from "~icons/mdi/briefcase-check";
-import MailboxUpIcon from "~icons/mdi/mailbox-up";
-import { TURNSTILE_SITE_KEY } from "astro:env/client";
+import { Picture } from 'astro:assets';
+import ContactForm from '../components/ContactForm.vue';
+import ZeffyDonationEmbed from '../components/ZeffyDonationEmbed.astro';
+import Layout from '../layouts/Layout.astro';
+import CheckBadgeIcon from '~icons/heroicons/check-badge';
+import BankTransferIcon from '~icons/mdi/bank-transfer';
+import BriefcaseCheckIcon from '~icons/mdi/briefcase-check';
+import MailboxUpIcon from '~icons/mdi/mailbox-up';
+import { TURNSTILE_SITE_KEY } from 'astro:env/client';
 
-import VolunteerHeroImage from "../assets/images/volunteer-hero.jpg";
+import VolunteerHeroImage from '../assets/images/volunteer-hero.jpg';
 
 const giftUses = [
-  "Trail restoration and drainage repair",
-  "Habitat protection and native reseeding",
-  "Invasive weed removal",
-  "Volunteer tools, gloves, and safety gear",
-  "Trailhead educational signs and outreach",
-  "Twice-monthly community stewardship workdays",
+  'Trail restoration and drainage repair',
+  'Habitat protection and native reseeding',
+  'Invasive weed removal',
+  'Volunteer tools, gloves, and safety gear',
+  'Trailhead educational signs and outreach',
+  'Twice-monthly community stewardship workdays',
 ];
 
 const givingOptions = [
   {
-    id: "give-by-mail",
-    title: "Mail a check",
+    id: 'give-by-mail',
+    title: 'Mail a check',
     icon: MailboxUpIcon,
-    detail: "Friends of Ute Valley Park, PO Box 50122, Colorado Springs, CO 80919",
-    nextStep: "Make checks payable to Friends of Ute Valley Park. Include your return address, and an email address if you would like a tax receipt.",
+    detail: 'Friends of Ute Valley Park, PO Box 50122, Colorado Springs, CO 80919',
+    nextStep: 'Make checks payable to Friends of Ute Valley Park. Include your return address, and an email address if you would like a tax receipt.',
   },
   {
-    id: "give-by-bank-transfer",
-    title: "Bank transfer",
+    id: 'give-by-bank-transfer',
+    title: 'Bank transfer',
     icon: BankTransferIcon,
-    detail: "ACH, wire, or direct deposit arrangements",
-    nextStep: "Send us a note below before sending financial details so our treasurer can coordinate securely.",
+    detail: 'ACH, wire, or direct deposit arrangements',
+    nextStep: 'Send us a note below before sending financial details so our treasurer can coordinate securely.',
   },
   {
-    id: "give-through-workplace",
-    title: "Workplace giving and matching",
+    id: 'give-through-workplace',
+    title: 'Workplace giving and matching',
     icon: BriefcaseCheckIcon,
-    detail: "Employer matching, Benevity, and team sponsorships",
-    nextStep: "Let us know what documentation or W-9 details your employer needs and we will help route it.",
+    detail: 'Employer matching, Benevity, and team sponsorships',
+    nextStep: 'Let us know what documentation or W-9 details your employer needs and we will help route it.',
   },
 ];
 ---
 
-<Layout
-  title="Donate"
-  description="Support Friends of Ute Valley Park with an online gift, mailed check, direct deposit arrangement, or corporate giving program."
->
+<Layout title="Donate" description="Support Friends of Ute Valley Park with an online gift, mailed check, direct deposit arrangement, or corporate giving program.">
   <div class="page donate-page">
     <!-- Framed Split Editorial Hero with Embedded Donation Plate -->
     <section class="subpage-hero" aria-labelledby="donate-hero-title">
@@ -110,7 +107,7 @@ const givingOptions = [
           <div class="impact-media">
             <Picture
               src={VolunteerHeroImage}
-              formats={["avif"]}
+              formats={['avif']}
               fallbackFormat="webp"
               alt="Volunteers gather at a Ute Valley Park trailhead with tools and gloves"
               class="impact-photo"
@@ -131,14 +128,12 @@ const givingOptions = [
             </div>
 
             <ul class="gift-list" aria-label="What donations support">
-              {
-                giftUses.map((item) => (
-                  <li>
-                    <CheckBadgeIcon class="icon" aria-hidden="true" />
-                    <span>{item}</span>
-                  </li>
-                ))
-              }
+              {giftUses.map((item) => (
+                <li>
+                  <CheckBadgeIcon class="icon" aria-hidden="true" />
+                  <span>{item}</span>
+                </li>
+              ))}
             </ul>
           </div>
         </div>
@@ -150,9 +145,7 @@ const givingOptions = [
       <div class="l-container donate-band__inner">
         <div class="donate-band__copy">
           <h2>Steward 550 acres year-round.</h2>
-          <p>
-            Recurring monthly gifts give volunteers steady resources for tools, native grass seed, and restoration supplies across every season.
-          </p>
+          <p>Recurring monthly gifts give volunteers steady resources for tools, native grass seed, and restoration supplies across every season.</p>
         </div>
         <a href="#donation-form" class="button button--quiet donate-band__cta">
           Start a monthly or one-time gift
@@ -173,32 +166,26 @@ const givingOptions = [
         </div>
 
         <div class="giving-grid feature-grid feature-grid--three">
-          {
-            givingOptions.map((option) => {
-              const Icon = option.icon;
+          {givingOptions.map((option) => {
+            const Icon = option.icon;
 
-              return (
-                <article id={option.id} class="giving-card">
-                  <div class="card-icon">
-                    <Icon aria-hidden="true" />
-                  </div>
-                  <h3>{option.title}</h3>
-                  <p class="giving-detail">{option.detail}</p>
-                  <p class="giving-next">{option.nextStep}</p>
-                </article>
-              );
-            })
-          }
+            return (
+              <article id={option.id} class="giving-card">
+                <div class="card-icon">
+                  <Icon aria-hidden="true" />
+                </div>
+                <h3>{option.title}</h3>
+                <p class="giving-detail">{option.detail}</p>
+                <p class="giving-next">{option.nextStep}</p>
+              </article>
+            );
+          })}
         </div>
       </div>
     </section>
 
     <!-- Giving Arrangement Form -->
-    <ContactForm
-      client:idle
-      turnstileSiteKey={TURNSTILE_SITE_KEY}
-      defaultOption="Other"
-    >
+    <ContactForm client:idle turnstileSiteKey={TURNSTILE_SITE_KEY} defaultOption="Other">
       <Fragment slot="title">
         <h2 class="title">Set up a giving arrangement.</h2>
       </Fragment>

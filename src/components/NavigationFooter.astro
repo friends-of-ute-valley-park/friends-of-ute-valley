@@ -1,20 +1,20 @@
 ---
-import SocialLinks from "./SocialLinks.astro";
+import SocialLinks from './SocialLinks.astro';
 
 const footerItems = [
-  { name: "About", link: "/about/" },
-  { name: "News", link: "/news/" },
-  { name: "Volunteer", link: "/volunteer/" },
-  { name: "Volunteer Spotlight", link: "/volunteerspotlight/" },
-  { name: "Donate", link: "/donate/" },
-  { name: "FAQ", link: "/faq/" },
+  { name: 'About', link: '/about/' },
+  { name: 'News', link: '/news/' },
+  { name: 'Volunteer', link: '/volunteer/' },
+  { name: 'Volunteer Spotlight', link: '/volunteerspotlight/' },
+  { name: 'Donate', link: '/donate/' },
+  { name: 'FAQ', link: '/faq/' },
   {
-    name: "Official Domain",
-    link: "/about/official-organization-domain/",
+    name: 'Official Domain',
+    link: '/about/official-organization-domain/',
   },
-  { name: "Privacy Policy", link: "/privacy/" },
-  { name: "Park Regulations", link: "/rules/" },
-  { name: "Brand Assets", link: "/assets/" },
+  { name: 'Privacy Policy', link: '/privacy/' },
+  { name: 'Park Regulations', link: '/rules/' },
+  { name: 'Brand Assets', link: '/assets/' },
 ];
 const currentYear = new Date().getFullYear();
 ---
@@ -24,9 +24,7 @@ const currentYear = new Date().getFullYear();
     <div class="editorial-grid">
       <div class="editorial-brand">
         <h2 class="editorial-title">Friends of Ute Valley Park</h2>
-        <p class="editorial-summary">
-          Independent, volunteer-led stewardship for 550 acres of trails, ponderosa pines, and Front Range habitat in northwest Colorado Springs.
-        </p>
+        <p class="editorial-summary">Independent, volunteer-led stewardship for 550 acres of trails, ponderosa pines, and Front Range habitat in northwest Colorado Springs.</p>
         <div class="editorial-social">
           <SocialLinks />
         </div>
@@ -38,20 +36,22 @@ const currentYear = new Date().getFullYear();
 
       <nav class="editorial-nav" aria-label="Footer">
         <ul class="editorial-links" role="list">
-          {
-            footerItems.map((item) => (
-              <li>
-                <a href={item.link} class="editorial-link">
-                  <span>{item.name}</span>
-                  <span class="editorial-arrow" aria-hidden="true">→</span>
-                </a>
-              </li>
-            ))
-          }
+          {footerItems.map((item) => (
+            <li>
+              <a href={item.link} class="editorial-link">
+                <span>{item.name}</span>
+                <span class="editorial-arrow" aria-hidden="true">
+                  →
+                </span>
+              </a>
+            </li>
+          ))}
           <li>
             <a href="/sitemap-index.xml" class="editorial-link">
               <span>Sitemap</span>
-              <span class="editorial-arrow" aria-hidden="true">→</span>
+              <span class="editorial-arrow" aria-hidden="true">
+                →
+              </span>
             </a>
           </li>
         </ul>

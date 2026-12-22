@@ -1,13 +1,13 @@
 ---
 const stats = [
-  { id: 1, name: "Volunteers who pitched in", value: "76" },
-  { id: 2, name: "Volunteer hours logged on trails", value: "331" },
-  { id: 3, name: "Community stewardship workdays", value: "7" },
-  { id: 4, name: "Neighbors following along on Instagram", value: "2,500" },
+  { id: 1, name: 'Volunteers who pitched in', value: '76' },
+  { id: 2, name: 'Volunteer hours logged on trails', value: '331' },
+  { id: 3, name: 'Community stewardship workdays', value: '7' },
+  { id: 4, name: 'Neighbors following along on Instagram', value: '2,500' },
 ];
 
-import { Picture } from "astro:assets";
-import Volunteers from "@/assets/images/volunteer-6.jpg";
+import { Picture } from 'astro:assets';
+import Volunteers from '@/assets/images/volunteer-6.jpg';
 ---
 
 <div class="impact-stats">
@@ -15,7 +15,7 @@ import Volunteers from "@/assets/images/volunteer-6.jpg";
     <div class="media">
       <Picture
         src={Volunteers}
-        formats={["avif"]}
+        formats={['avif']}
         fallbackFormat="webp"
         alt="Ute Valley Park volunteers walking a wooded trail carrying tools"
         class="image media-cover"
@@ -28,23 +28,17 @@ import Volunteers from "@/assets/images/volunteer-6.jpg";
     <div class="content">
       <div class="stack">
         <div class="folio-rule-header heading">
-          <h2 class="folio-rule-header__title">
-            Our 2025 trail impact.
-          </h2>
-          <p class="folio-rule-header__deck">
-            Everything accomplished in Ute Valley Park comes directly from neighbors showing up with gloves, tools, and time.
-          </p>
+          <h2 class="folio-rule-header__title">Our 2025 trail impact.</h2>
+          <p class="folio-rule-header__deck">Everything accomplished in Ute Valley Park comes directly from neighbors showing up with gloves, tools, and time.</p>
         </div>
 
-        <dl class="grid feature-grid">
-          {
-            stats.map((stat) => (
-              <div class="stat">
-                <dd>{stat.value}</dd>
-                <dt>{stat.name}</dt>
-              </div>
-            ))
-          }
+        <dl class="feature-grid grid">
+          {stats.map((stat) => (
+            <div class="stat">
+              <dd>{stat.value}</dd>
+              <dt>{stat.name}</dt>
+            </div>
+          ))}
         </dl>
       </div>
     </div>

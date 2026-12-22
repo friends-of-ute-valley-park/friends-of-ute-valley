@@ -1,48 +1,43 @@
 ---
-import { Picture } from "astro:assets";
-import Layout from "@layouts/Layout.astro";
-import VolunteerItem from "@components/VolunteerItem.astro";
-import LeaveNoTraceSmall from "@components/LeaveNoTraceSmall.astro";
-import ContactForm from "@components/ContactForm.vue";
-import EmailForm from "@components/EmailForm.vue";
-import EngagementPanel from "@components/EngagementPanel.astro";
-import StaticCalendar from "@components/StaticCalendar.astro";
-import SocialLinks from "@components/SocialLinks.astro";
+import { Picture } from 'astro:assets';
+import Layout from '@layouts/Layout.astro';
+import VolunteerItem from '@components/VolunteerItem.astro';
+import LeaveNoTraceSmall from '@components/LeaveNoTraceSmall.astro';
+import ContactForm from '@components/ContactForm.vue';
+import EmailForm from '@components/EmailForm.vue';
+import EngagementPanel from '@components/EngagementPanel.astro';
+import StaticCalendar from '@components/StaticCalendar.astro';
+import SocialLinks from '@components/SocialLinks.astro';
 
-import { getCollection } from "astro:content";
-import { getUpcomingVolunteerEvents } from "@/utils/content";
-import { toVolunteerEventView } from "@/utils/EventData";
-import VolunteerHeroImage from "../assets/images/volunteer-hero.jpg";
-import VolunteerOpportunitiesImage from "../assets/images/volunteer-opportunities.jpg";
-import VolunteerInfoImage2 from "../assets/images/volunteer-4.jpg";
-import { TURNSTILE_SITE_KEY } from "astro:env/client";
+import { getCollection } from 'astro:content';
+import { getUpcomingVolunteerEvents } from '@/utils/content';
+import { toVolunteerEventView } from '@/utils/EventData';
+import VolunteerHeroImage from '../assets/images/volunteer-hero.jpg';
+import VolunteerOpportunitiesImage from '../assets/images/volunteer-opportunities.jpg';
+import VolunteerInfoImage2 from '../assets/images/volunteer-4.jpg';
+import { TURNSTILE_SITE_KEY } from 'astro:env/client';
 
 const upcomingVolunteerEvents = await getUpcomingVolunteerEvents();
-const meetingLocations = await getCollection("trailheads");
-const volunteerEventViews = upcomingVolunteerEvents.map((volunteerEvent) =>
-  toVolunteerEventView(volunteerEvent, meetingLocations),
-);
+const meetingLocations = await getCollection('trailheads');
+const volunteerEventViews = upcomingVolunteerEvents.map((volunteerEvent) => toVolunteerEventView(volunteerEvent, meetingLocations));
 
 const expectations = [
   {
-    title: "No experience needed",
-    desc: "Our crew leaders walk through the project and demonstrate how to use every tool safely before we head up the trail.",
+    title: 'No experience needed',
+    desc: 'Our crew leaders walk through the project and demonstrate how to use every tool safely before we head up the trail.',
   },
   {
-    title: "Tools are provided",
-    desc: "We bring the Pulaskis, pick mattocks, loppers, rakes, and project supplies. Just show up ready to pitch in.",
+    title: 'Tools are provided',
+    desc: 'We bring the Pulaskis, pick mattocks, loppers, rakes, and project supplies. Just show up ready to pitch in.',
   },
   {
-    title: "What to wear and bring",
-    desc: "Wear long pants and sturdy closed-toe shoes, and bring water. Work gloves and eye protection are required and we keep extra pairs on hand to borrow.",
+    title: 'What to wear and bring',
+    desc: 'Wear long pants and sturdy closed-toe shoes, and bring water. Work gloves and eye protection are required and we keep extra pairs on hand to borrow.',
   },
 ];
 ---
 
-<Layout
-  title="Volunteer"
-  description="Volunteer with Friends of Ute Valley Park and join trail maintenance and stewardship events in Colorado Springs."
->
+<Layout title="Volunteer" description="Volunteer with Friends of Ute Valley Park and join trail maintenance and stewardship events in Colorado Springs.">
   <div class="page volunteer-page">
     <!-- Framed Split Editorial Hero -->
     <section class="subpage-hero" aria-labelledby="volunteer-hero-title">
@@ -74,13 +69,7 @@ const expectations = [
                 </div>
                 <div class="subpage-hero__fact">
                   <dt>Next scheduled date</dt>
-                  <dd>
-                    {
-                      volunteerEventViews.length > 0
-                        ? volunteerEventViews[0].formattedDate
-                        : "Posted in spring"
-                    }
-                  </dd>
+                  <dd>{volunteerEventViews.length > 0 ? volunteerEventViews[0].formattedDate : 'Posted in spring'}</dd>
                 </div>
               </dl>
             </div>
@@ -89,7 +78,7 @@ const expectations = [
               <div class="subpage-hero__plate volunteer-hero-plate">
                 <Picture
                   src={VolunteerHeroImage}
-                  formats={["avif"]}
+                  formats={['avif']}
                   fallbackFormat="webp"
                   alt="Ute Valley Park volunteers gathered around tools at a trailhead briefing"
                   width={1100}
@@ -99,9 +88,7 @@ const expectations = [
                   class="volunteer-hero-photo"
                 />
               </div>
-              <figcaption class="subpage-hero__caption">
-                Morning safety briefing before heading out for trail repair and restoration.
-              </figcaption>
+              <figcaption class="subpage-hero__caption">Morning safety briefing before heading out for trail repair and restoration.</figcaption>
             </figure>
           </div>
         </div>
@@ -115,28 +102,22 @@ const expectations = [
           <h2 id="workdays-heading" class="folio-rule-header__title">
             Upcoming public workdays.
           </h2>
-          <p class="folio-rule-header__deck">
-            Register ahead when spots are open so crew leaders can plan tools and group sizes.
-          </p>
+          <p class="folio-rule-header__deck">Register ahead when spots are open so crew leaders can plan tools and group sizes.</p>
         </div>
 
-        {
-          volunteerEventViews.length > 0 ? (
-            <div class="volunteer-events editorial-folio">
-              {volunteerEventViews.map((volunteerEvent) => (
-                <div class="event-row">
-                  <VolunteerItem volunteerEvent={volunteerEvent} />
-                </div>
-              ))}
-            </div>
-          ) : (
-            <div class="empty-schedule editorial-folio">
-              <p>
-                No public workdays are currently open for sign-up. Check the seasonal calendar below or join the email list to hear as soon as the next trail day opens.
-              </p>
-            </div>
-          )
-        }
+        {volunteerEventViews.length > 0 ? (
+          <div class="volunteer-events editorial-folio">
+            {volunteerEventViews.map((volunteerEvent) => (
+              <div class="event-row">
+                <VolunteerItem volunteerEvent={volunteerEvent} />
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div class="empty-schedule editorial-folio">
+            <p>No public workdays are currently open for sign-up. Check the seasonal calendar below or join the email list to hear as soon as the next trail day opens.</p>
+          </div>
+        )}
       </div>
     </section>
 
@@ -147,7 +128,7 @@ const expectations = [
           <div class="photo-plate">
             <Picture
               src={VolunteerOpportunitiesImage}
-              formats={["avif"]}
+              formats={['avif']}
               fallbackFormat="webp"
               alt="Volunteer holding a bag of collected litter in a Ute Valley Park meadow"
               width={560}
@@ -165,7 +146,8 @@ const expectations = [
               </h2>
             </div>
             <p class="opps-body">
-              Caring for 550 acres takes all of us. We host trail workdays on select Wednesday evenings and weekend mornings from spring through fall. Because exact dates shift with weather and city ranger support, sign up for email updates or follow us
+              Caring for 550 acres takes all of us. We host trail workdays on select Wednesday evenings and weekend mornings from spring through fall. Because exact dates shift with weather and city
+              ranger support, sign up for email updates or follow us
               <SocialLinks variant="inline" /> for the latest schedule.
             </p>
             <a href="/volunteerspotlight/" class="text-link">
@@ -191,26 +173,25 @@ const expectations = [
                 What to expect on a workday.
               </h2>
               <p class="folio-rule-header__deck">
-                Everyone is welcome, and no prior trail-building experience is required. Projects range from shaping drainage and repairing eroded tread to removing invasive weeds and reseeding native plants.
+                Everyone is welcome, and no prior trail-building experience is required. Projects range from shaping drainage and repairing eroded tread to removing invasive weeds and reseeding native
+                plants.
               </p>
             </div>
 
             <ol class="field-notes">
-              {
-                expectations.map((item) => (
-                  <li class="field-note">
-                    <h3>{item.title}</h3>
-                    <p>{item.desc}</p>
-                  </li>
-                ))
-              }
+              {expectations.map((item) => (
+                <li class="field-note">
+                  <h3>{item.title}</h3>
+                  <p>{item.desc}</p>
+                </li>
+              ))}
             </ol>
           </div>
 
           <div class="photo-frame">
             <Picture
               src={VolunteerInfoImage2}
-              formats={["avif"]}
+              formats={['avif']}
               fallbackFormat="webp"
               alt="Volunteers clearing trail corridors with hand tools in Ute Valley Park"
               class="field-photo"
@@ -238,11 +219,7 @@ const expectations = [
 
     <!-- Group / Coordination Inquiry -->
     <section class="volunteer-contact">
-      <ContactForm
-        default-option="Volunteer"
-        client:visible
-        turnstileSiteKey={TURNSTILE_SITE_KEY}
-      >
+      <ContactForm default-option="Volunteer" client:visible turnstileSiteKey={TURNSTILE_SITE_KEY}>
         <Fragment slot="title">
           <h2 class="title">Coordinate a group workday.</h2>
         </Fragment>

@@ -1,14 +1,14 @@
 ---
-import { getCollection } from "astro:content";
-import Layout from "../../layouts/Layout.astro";
-import { buildBreadcrumbJsonLd, buildTrailheadJsonLd } from "@/utils/seo";
-import { buildTrailheadCardSpec } from "@/utils/socialCardCatalog";
-import { buildSocialCardImageUrl } from "@/utils/socialCardSpec";
-import { Picture } from "astro:assets";
-import type { CollectionEntry } from "astro:content";
+import { getCollection } from 'astro:content';
+import Layout from '../../layouts/Layout.astro';
+import { buildBreadcrumbJsonLd, buildTrailheadJsonLd } from '@/utils/seo';
+import { buildTrailheadCardSpec } from '@/utils/socialCardCatalog';
+import { buildSocialCardImageUrl } from '@/utils/socialCardSpec';
+import { Picture } from 'astro:assets';
+import type { CollectionEntry } from 'astro:content';
 
 export async function getStaticPaths() {
-  const trailheadEntries = await getCollection("trailheads");
+  const trailheadEntries = await getCollection('trailheads');
   return trailheadEntries.map((entry) => ({
     params: { slug: entry.id },
     props: { entry },
@@ -16,7 +16,7 @@ export async function getStaticPaths() {
 }
 
 interface Props {
-  entry: CollectionEntry<"trailheads">;
+  entry: CollectionEntry<'trailheads'>;
 }
 
 const { entry } = Astro.props;
@@ -34,40 +34,30 @@ const trailheadJsonLd = [
     longitude: entry.data.longitude,
   }),
   buildBreadcrumbJsonLd([
-    { name: "Home", path: "/" },
-    { name: "Visit", path: "/visit/" },
+    { name: 'Home', path: '/' },
+    { name: 'Visit', path: '/visit/' },
     { name: entry.data.name, path: trailheadPath },
   ]),
 ];
 ---
 
-<Layout
-  title={entry.data.name}
-  description={entry.data.description}
-  socialCard={socialCard}
-  jsonLd={trailheadJsonLd}
->
+<Layout title={entry.data.name} description={entry.data.description} socialCard={socialCard} jsonLd={trailheadJsonLd}>
   <div class="page trailhead-detail">
     <!-- Record Detail Hero -->
     <section class="subpage-hero" aria-labelledby="trailhead-hero-title">
       <div class="subpage-hero__inner">
         <div class="subpage-hero__masthead">
-          <a href="/visit/" class="subpage-hero__back">← Plan your visit</a>
+          <a href="/visit/" class="subpage-hero__back">
+            ← Plan your visit
+          </a>
           <div class="subpage-hero__split subpage-hero__split--masthead">
             <div class="subpage-hero__copy">
               <h1 id="trailhead-hero-title" class="subpage-hero__title">
                 {entry.data.name}
               </h1>
-              <p class="subpage-hero__deck">
-                {entry.data.description}
-              </p>
+              <p class="subpage-hero__deck">{entry.data.description}</p>
               <div class="subpage-hero__actions">
-                <a
-                  href={entry.data.directionsLink}
-                  target="_blank"
-                  rel="noopener noreferrer nofollow"
-                  class="button button--brand"
-                >
+                <a href={entry.data.directionsLink} target="_blank" rel="noopener noreferrer nofollow" class="button button--brand">
                   Get directions →
                 </a>
                 <a href="/visit/#trail-explorer" class="text-link">
@@ -95,14 +85,12 @@ const trailheadJsonLd = [
             </div>
 
             <div class="amenity-list">
-              {
-                entry.data.amenities.map((amenity) => (
-                  <article class="amenity-card">
-                    <h3>{amenity.name}</h3>
-                    <p>{amenity.description}</p>
-                  </article>
-                ))
-              }
+              {entry.data.amenities.map((amenity) => (
+                <article class="amenity-card">
+                  <h3>{amenity.name}</h3>
+                  <p>{amenity.description}</p>
+                </article>
+              ))}
             </div>
           </div>
 
@@ -111,7 +99,7 @@ const trailheadJsonLd = [
               <Picture
                 class="trailhead-map"
                 src={entry.data.map}
-                formats={["avif"]}
+                formats={['avif']}
                 fallbackFormat="webp"
                 alt={`${entry.data.name} trailhead map location`}
                 width={640}
@@ -119,51 +107,45 @@ const trailheadJsonLd = [
                 sizes="(min-width: 64rem) 46vw, 94vw"
               />
             </div>
-            <figcaption class="subpage-hero__caption">
-              Trailhead position relative to connecting Ute Valley Park routes.
-            </figcaption>
+            <figcaption class="subpage-hero__caption">Trailhead position relative to connecting Ute Valley Park routes.</figcaption>
           </figure>
         </div>
       </div>
     </section>
 
     <!-- Trailhead Photos -->
-    {
-      entry.data.photos.length > 0 && (
-        <section class="page-section" aria-labelledby="trailhead-photos-title">
-          <div class="page-section__inner">
-            <div class="folio-rule-header">
-              <h2 id="trailhead-photos-title" class="folio-rule-header__title">
-                Trailhead photographs.
-              </h2>
-            </div>
-
-            <div class="trailhead-photo-grid">
-              {
-                entry.data.photos.map((photo) => (
-                  <figure class="trailhead-photo">
-                    <div class="media media-frame media-zoom-frame">
-                      <Picture
-                        class="image media-cover media-zoom"
-                        src={photo.photo}
-                        formats={["avif"]}
-                        fallbackFormat="webp"
-                        alt={photo.caption}
-                        width={780}
-                        height={488}
-                        widths={[400, 800, 1200]}
-                        sizes="(min-width: 48rem) 46vw, 94vw"
-                      />
-                    </div>
-                    <figcaption>{photo.caption}</figcaption>
-                  </figure>
-                ))
-              }
-            </div>
+    {entry.data.photos.length > 0 && (
+      <section class="page-section" aria-labelledby="trailhead-photos-title">
+        <div class="page-section__inner">
+          <div class="folio-rule-header">
+            <h2 id="trailhead-photos-title" class="folio-rule-header__title">
+              Trailhead photographs.
+            </h2>
           </div>
-        </section>
-      )
-    }
+
+          <div class="trailhead-photo-grid">
+            {entry.data.photos.map((photo) => (
+              <figure class="trailhead-photo">
+                <div class="media media-frame media-zoom-frame">
+                  <Picture
+                    class="image media-cover media-zoom"
+                    src={photo.photo}
+                    formats={['avif']}
+                    fallbackFormat="webp"
+                    alt={photo.caption}
+                    width={780}
+                    height={488}
+                    widths={[400, 800, 1200]}
+                    sizes="(min-width: 48rem) 46vw, 94vw"
+                  />
+                </div>
+                <figcaption>{photo.caption}</figcaption>
+              </figure>
+            ))}
+          </div>
+        </div>
+      </section>
+    )}
   </div>
 </Layout>
 

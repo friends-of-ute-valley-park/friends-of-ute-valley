@@ -1,6 +1,6 @@
 ---
-import HeroiconsArrowRight from "~icons/heroicons/arrow-right";
-import { getVolunteerBannerRenderModel, type VolunteerEventSummary } from "@/utils/volunteerBanner";
+import HeroiconsArrowRight from '~icons/heroicons/arrow-right';
+import { getVolunteerBannerRenderModel, type VolunteerEventSummary } from '@/utils/volunteerBanner';
 
 interface Props {
   events: VolunteerEventSummary[];
@@ -10,27 +10,25 @@ const { events } = Astro.props;
 const { hasUpcomingVolunteerEvent, eventSchedule } = getVolunteerBannerRenderModel(events);
 ---
 
-{
-  hasUpcomingVolunteerEvent && (
-    <div class="volunteer-alert">
-      <div class="inner l-container">
-        <div class="content">
-          <div class="message">
-            <span class="marker" aria-hidden="true"></span>
-            <p>
-              Upcoming volunteer workday: <span>{eventSchedule}</span>
-            </p>
-          </div>
-
-          <a href="/volunteer/" class="link">
-            <span>View volunteer schedule</span>
-            <HeroiconsArrowRight class="icon" aria-hidden="true" />
-          </a>
+{hasUpcomingVolunteerEvent && (
+  <div class="volunteer-alert">
+    <div class="inner l-container">
+      <div class="content">
+        <div class="message">
+          <span class="marker" aria-hidden="true"></span>
+          <p>
+            Upcoming volunteer workday: <span>{eventSchedule}</span>
+          </p>
         </div>
+
+        <a href="/volunteer/" class="link">
+          <span>View volunteer schedule</span>
+          <HeroiconsArrowRight class="icon" aria-hidden="true" />
+        </a>
       </div>
     </div>
-  )
-}
+  </div>
+)}
 
 <style>
   .volunteer-alert {

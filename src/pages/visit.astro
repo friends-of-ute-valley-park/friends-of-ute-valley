@@ -1,22 +1,22 @@
 ---
-import Layout from "@layouts/Layout.astro";
-import { Picture } from "astro:assets";
-import heroImage from "../assets/images/ute-valley-park-biker.jpg";
-import DogImage from "../assets/images/dog.jpg";
+import Layout from '@layouts/Layout.astro';
+import { Picture } from 'astro:assets';
+import heroImage from '../assets/images/ute-valley-park-biker.jpg';
+import DogImage from '../assets/images/dog.jpg';
 
-import LeaveNoTrace from "@components/LeaveNoTrace.astro";
-import VisitTrailExplorer from "@components/VisitTrailExplorer.vue";
-import { getSortedTrailheads } from "@/utils/content";
-import { assertTrailSummary } from "@/utils/trailData";
-import trailConditions from "@/data/generated/trailforks-summary.json";
-import type { VisitTrailhead } from "@/utils/trailMapModel";
+import LeaveNoTrace from '@components/LeaveNoTrace.astro';
+import VisitTrailExplorer from '@components/VisitTrailExplorer.vue';
+import { getSortedTrailheads } from '@/utils/content';
+import { assertTrailSummary } from '@/utils/trailData';
+import trailConditions from '@/data/generated/trailforks-summary.json';
+import type { VisitTrailhead } from '@/utils/trailMapModel';
 
 assertTrailSummary(trailConditions);
 
 const sortedTrailheads = await getSortedTrailheads();
 const mapTrailheads: VisitTrailhead[] = sortedTrailheads.map((trailhead) => ({
   id: String(trailhead.id),
-  displayId: trailhead.data.id.toString().padStart(2, "0"),
+  displayId: trailhead.data.id.toString().padStart(2, '0'),
   name: trailhead.data.name,
   description: trailhead.data.description,
   coordinates: [trailhead.data.longitude, trailhead.data.latitude],
@@ -25,28 +25,25 @@ const mapTrailheads: VisitTrailhead[] = sortedTrailheads.map((trailhead) => ({
 
 const featuredTrails = [
   {
-    name: "BeaUTEiful Loop",
-    desc: "Ridgetop views of Pikes Peak, Black Forest, and Rockrimmon, winding through ponderosa pines and sandstone outcrops.",
+    name: 'BeaUTEiful Loop',
+    desc: 'Ridgetop views of Pikes Peak, Black Forest, and Rockrimmon, winding through ponderosa pines and sandstone outcrops.',
   },
   {
-    name: "Rattlesnake Ridge",
-    desc: "Wide-open views along a narrow, rocky ridge. Steep and technical, best for experienced hikers and mountain bikers.",
+    name: 'Rattlesnake Ridge',
+    desc: 'Wide-open views along a narrow, rocky ridge. Steep and technical, best for experienced hikers and mountain bikers.',
   },
   {
-    name: "High Arches Loop",
-    desc: "A short loop near Vindicator Trailhead that winds through an old ranch valley toward a natural sandstone arch.",
+    name: 'High Arches Loop',
+    desc: 'A short loop near Vindicator Trailhead that winds through an old ranch valley toward a natural sandstone arch.',
   },
   {
-    name: "Black and Blue Loop",
-    desc: "Technical terrain featuring rock gardens, steep grades, a bridge, old mine tailings, and a small cave.",
+    name: 'Black and Blue Loop',
+    desc: 'Technical terrain featuring rock gardens, steep grades, a bridge, old mine tailings, and a small cave.',
   },
 ];
 ---
 
-<Layout
-  title="Visit"
-  description="Plan your visit to Ute Valley Park with trailhead locations, map access, park hours, and trail information."
->
+<Layout title="Visit" description="Plan your visit to Ute Valley Park with trailhead locations, map access, park hours, and trail information.">
   <div class="page visit-page">
     <!-- Framed Split Editorial Hero -->
     <section class="subpage-hero" aria-labelledby="visit-hero-title">
@@ -59,7 +56,8 @@ const featuredTrails = [
               </h1>
 
               <p class="subpage-hero__deck">
-                Set between Centennial Boulevard, Vindicator Drive, and I-25 in northwest Colorado Springs, Ute Valley Park spans 550 acres and 37 interconnected trails accessible from five main trailheads.
+                Set between Centennial Boulevard, Vindicator Drive, and I-25 in northwest Colorado Springs, Ute Valley Park spans 550 acres and 37 interconnected trails accessible from five main
+                trailheads.
               </p>
 
               <div class="subpage-hero__actions">
@@ -94,7 +92,7 @@ const featuredTrails = [
               <div class="subpage-hero__plate visit-hero-plate">
                 <Picture
                   src={heroImage}
-                  formats={["avif"]}
+                  formats={['avif']}
                   fallbackFormat="webp"
                   alt="Mountain bike overlooking sandstone ridges and the Front Range foothills in Ute Valley Park"
                   width={1008}
@@ -104,9 +102,7 @@ const featuredTrails = [
                   class="visit-hero-photo"
                 />
               </div>
-              <figcaption class="subpage-hero__caption">
-                Sunset ridge overlooking the Front Range foothills near the western singletrack.
-              </figcaption>
+              <figcaption class="subpage-hero__caption">Sunset ridge overlooking the Front Range foothills near the western singletrack.</figcaption>
             </figure>
           </div>
         </div>
@@ -116,11 +112,7 @@ const featuredTrails = [
     <!-- Interactive Trailhead Explorer -->
     <section id="trail-explorer" class="page-section visit-explorer-section">
       <div class="page-section__inner">
-        <VisitTrailExplorer
-          trailheads={mapTrailheads}
-          conditionNote={trailConditions.note}
-          client:visible
-        />
+        <VisitTrailExplorer trailheads={mapTrailheads} conditionNote={trailConditions.note} client:visible />
       </div>
     </section>
 
@@ -131,20 +123,16 @@ const featuredTrails = [
           <h2 id="visit-trails-title" class="folio-rule-header__title">
             Featured park loops and ridges.
           </h2>
-          <p class="folio-rule-header__deck">
-            Ute Valley Park offers routes for every outing, from family meadow strolls to technical rocky singletrack.
-          </p>
+          <p class="folio-rule-header__deck">Ute Valley Park offers routes for every outing, from family meadow strolls to technical rocky singletrack.</p>
         </div>
 
         <div class="trail-ledger feature-grid feature-grid--two">
-          {
-            featuredTrails.map((trail) => (
-              <article class="trail-cell">
-                <h3>{trail.name}</h3>
-                <p>{trail.desc}</p>
-              </article>
-            ))
-          }
+          {featuredTrails.map((trail) => (
+            <article class="trail-cell">
+              <h3>{trail.name}</h3>
+              <p>{trail.desc}</p>
+            </article>
+          ))}
         </div>
       </div>
     </section>
@@ -155,12 +143,8 @@ const featuredTrails = [
         <div class="layout">
           <div class="copy">
             <span class="amber-bar" aria-hidden="true"></span>
-            <h2 id="visit-rules-title">
-              Know before you go.
-            </h2>
-            <p>
-              Dogs must remain on a leash on every trail in Ute Valley Park. Stay on marked routes, yield thoughtfully on shared singletrack, and pack out all trash and pet waste.
-            </p>
+            <h2 id="visit-rules-title">Know before you go.</h2>
+            <p>Dogs must remain on a leash on every trail in Ute Valley Park. Stay on marked routes, yield thoughtfully on shared singletrack, and pack out all trash and pet waste.</p>
             <div class="links">
               <a href="/rules/" class="button button--quiet rules-btn">
                 Read full park rules
@@ -175,7 +159,7 @@ const featuredTrails = [
             <div class="media">
               <Picture
                 src={DogImage}
-                formats={["avif"]}
+                formats={['avif']}
                 fallbackFormat="webp"
                 alt="Leashed dog resting along a sunny Ute Valley Park trail"
                 width={720}
@@ -185,9 +169,7 @@ const featuredTrails = [
                 class="dog-photo"
               />
             </div>
-            <figcaption class="media-caption">
-              Leashed dogs help protect nesting birds, deer, and fellow park visitors.
-            </figcaption>
+            <figcaption class="media-caption">Leashed dogs help protect nesting birds, deer, and fellow park visitors.</figcaption>
           </figure>
         </div>
       </div>

@@ -44,8 +44,7 @@ for (const entry of trailheadEntries) {
 
 const serializedTrailheads = JSON.stringify(trailheads).replaceAll('<', '\\u003c');
 const serializedPoster = JSON.stringify(buildWireframePosterData()).replaceAll('<', '\\u003c');
-const tourDescription =
-  'Explore Ute Valley Park in an interactive 3D tour featuring real trails, trailheads, the stone arch, Pikes Peak vistas, and park landmarks.';
+const tourDescription = 'Explore Ute Valley Park in an interactive 3D tour featuring real trails, trailheads, the stone arch, Pikes Peak vistas, and park landmarks.';
 const tourCard = getStaticSocialCardSpec('3d-tour');
 const tourJsonLd = [
   buildWebApplicationJsonLd({
@@ -90,36 +89,47 @@ const tourJsonLd = [
             </svg>
           </a>
           <h1 class="brand-title">Ute Valley Park</h1>
-          <div id="hud-status" class="status-pill">Loading…</div>
+          <div id="hud-status" class="status-pill">
+            Loading…
+          </div>
         </div>
 
         <div class="top-actions">
           <div class="mode-toggle" role="group" aria-label="Camera mode">
-            <button id="btn-mode-tour" type="button" class="mode-btn is-active">Tour</button>
-            <button id="btn-mode-free" type="button" class="mode-btn">Free Roam</button>
+            <button id="btn-mode-tour" type="button" class="mode-btn is-active">
+              Tour
+            </button>
+            <button id="btn-mode-free" type="button" class="mode-btn">
+              Free Roam
+            </button>
           </div>
-          <button id="btn-trail-mode" type="button" class="pill-btn">Trails: Scenic</button>
+          <button id="btn-trail-mode" type="button" class="pill-btn">
+            Trails: Scenic
+          </button>
         </div>
       </header>
 
       <aside id="trail-legend" class="trail-legend" aria-label="Trail difficulty legend">
-        <span><i style="background:#bda46d"></i>Access</span>
-        <span><i style="background:#3ca25f"></i>Easy</span>
-        <span><i style="background:#2f80cb"></i>Intermediate</span>
-        <span><i style="background:#d64935"></i>Difficult</span>
+        <span>
+          <i style="background: #bda46d"></i>Access
+        </span>
+        <span>
+          <i style="background: #3ca25f"></i>Easy
+        </span>
+        <span>
+          <i style="background: #2f80cb"></i>Intermediate
+        </span>
+        <span>
+          <i style="background: #d64935"></i>Difficult
+        </span>
       </aside>
 
-      <button
-        id="btn-compass"
-        type="button"
-        class="compass-btn"
-        aria-label="Reset camera to face North"
-        title="Reset North"
-        hidden
-      >
+      <button id="btn-compass" type="button" class="compass-btn" aria-label="Reset camera to face North" title="Reset North" hidden>
         <svg id="compass-dial" class="compass-dial" width="38" height="38" viewBox="0 0 40 40" aria-hidden="true">
           <circle cx="20" cy="20" r="18" fill="none" stroke="rgba(34,38,41,0.12)" stroke-width="1.2" />
-          <text x="20" y="9.2" text-anchor="middle" font-size="7.5" font-weight="800" fill="#c4472b" font-family="ui-sans-serif, system-ui, sans-serif">N</text>
+          <text x="20" y="9.2" text-anchor="middle" font-size="7.5" font-weight="800" fill="#c4472b" font-family="ui-sans-serif, system-ui, sans-serif">
+            N
+          </text>
           <polygon points="20,10.5 23.6,20.5 20,18.2 16.4,20.5" fill="#c4472b" />
           <polygon points="20,31.5 23.6,20.5 20,22.8 16.4,20.5" fill="#7c858c" />
           <circle cx="20" cy="20.5" r="2.1" fill="#fcf9f2" stroke="#222629" stroke-width="1.2" />
@@ -132,18 +142,24 @@ const tourJsonLd = [
             <div id="marker-meta" class="marker-meta"></div>
             <h2 id="marker-title" class="marker-title"></h2>
           </div>
-          <button id="marker-close" type="button" class="marker-close" aria-label="Close details">×</button>
+          <button id="marker-close" type="button" class="marker-close" aria-label="Close details">
+            ×
+          </button>
         </div>
         <p id="marker-desc" class="marker-desc"></p>
         <p id="marker-location" class="marker-location" hidden></p>
         <ul id="marker-amenities" class="marker-amenities" hidden></ul>
-        <a id="marker-directions" class="marker-directions" target="_blank" rel="noopener noreferrer" hidden>Get Directions ↗</a>
+        <a id="marker-directions" class="marker-directions" target="_blank" rel="noopener noreferrer" hidden>
+          Get Directions ↗
+        </a>
       </section>
 
       <p id="locate-announcer" class="visually-hidden" role="status"></p>
       <div id="locate-toast" class="locate-toast" hidden>
         <p id="locate-toast-text" class="locate-toast-text"></p>
-        <button id="locate-toast-close" type="button" class="locate-toast-close" aria-label="Dismiss">×</button>
+        <button id="locate-toast-close" type="button" class="locate-toast-close" aria-label="Dismiss">
+          ×
+        </button>
       </div>
 
       <footer class="hud-bottom">
@@ -164,7 +180,9 @@ const tourJsonLd = [
         </div>
 
         <div class="controls-bar">
-          <button id="btn-play" type="button" class="pill-btn is-active">Pause</button>
+          <button id="btn-play" type="button" class="pill-btn is-active">
+            Pause
+          </button>
 
           <label class="scrubber-wrap" aria-label="Park tour position">
             <span class="scrubber-label">Tour</span>
@@ -177,16 +195,24 @@ const tourJsonLd = [
               <circle class="locate-dot" cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
               <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
             </svg>
-            <span id="locate-label" class="locate-label">Find me</span>
+            <span id="locate-label" class="locate-label">
+              Find me
+            </span>
           </button>
 
           <div class="zoom-group">
-            <button id="btn-zoom-out" type="button" class="icon-btn" aria-label="Zoom out">−</button>
-            <button id="btn-zoom-in" type="button" class="icon-btn" aria-label="Zoom in">+</button>
+            <button id="btn-zoom-out" type="button" class="icon-btn" aria-label="Zoom out">
+              −
+            </button>
+            <button id="btn-zoom-in" type="button" class="icon-btn" aria-label="Zoom in">
+              +
+            </button>
           </div>
         </div>
 
-        <div id="controls-hint" class="controls-hint">Drag to scrub tour · Scroll to zoom · Click any trail or marker</div>
+        <div id="controls-hint" class="controls-hint">
+          Drag to scrub tour · Scroll to zoom · Click any trail or marker
+        </div>
       </footer>
     </div>
 

@@ -1,30 +1,25 @@
 ---
-import Layout from "@layouts/Layout.astro";
-import VolunteerItem from "@components/VolunteerItem.astro";
-import SocialLinks from "@components/SocialLinks.astro";
+import Layout from '@layouts/Layout.astro';
+import VolunteerItem from '@components/VolunteerItem.astro';
+import SocialLinks from '@components/SocialLinks.astro';
 
-import { Image } from "astro:assets";
-import { getCollection } from "astro:content";
-import { byPriorityDesc, getUpcomingVolunteerEvents } from "@/utils/content";
-import { toVolunteerEventView } from "@/utils/EventData";
-import Logo from "@/assets/images/logos/logo-medium.jpg";
+import { Image } from 'astro:assets';
+import { getCollection } from 'astro:content';
+import { byPriorityDesc, getUpcomingVolunteerEvents } from '@/utils/content';
+import { toVolunteerEventView } from '@/utils/EventData';
+import Logo from '@/assets/images/logos/logo-medium.jpg';
 
 const upcomingVolunteerEvents = await getUpcomingVolunteerEvents();
-const meetingLocations = await getCollection("trailheads");
-const volunteerEventViews = upcomingVolunteerEvents.map((volunteerEvent) =>
-  toVolunteerEventView(volunteerEvent, meetingLocations),
-);
-const links = await getCollection("links");
-const wishlist = await getCollection("wishlist", ({ data }) => {
+const meetingLocations = await getCollection('trailheads');
+const volunteerEventViews = upcomingVolunteerEvents.map((volunteerEvent) => toVolunteerEventView(volunteerEvent, meetingLocations));
+const links = await getCollection('links');
+const wishlist = await getCollection('wishlist', ({ data }) => {
   return data.quantityNeeded > 0;
 });
 const sortedLinks = [...links].sort(byPriorityDesc);
 ---
 
-<Layout
-  title="Link in Bio"
-  description="Quick links from Friends of Ute Valley Park including volunteer events, resources, and current wishlist needs."
->
+<Layout title="Link in Bio" description="Quick links from Friends of Ute Valley Park including volunteer events, resources, and current wishlist needs.">
   <div class="link-page">
     <div class="link-card editorial-folio">
       <!-- Double-Rule Masthead Header -->
@@ -44,22 +39,20 @@ const sortedLinks = [...links].sort(byPriorityDesc);
       </div>
 
       <!-- Upcoming Workdays -->
-      {
-        volunteerEventViews.length > 0 && (
-          <section class="link-section">
-            <div class="folio-rule-header section-head">
-              <h2>Volunteer opportunities</h2>
-            </div>
-            <div class="stack">
-              {volunteerEventViews.map((volunteerEvent) => (
-                <div class="inset">
-                  <VolunteerItem volunteerEvent={volunteerEvent} />
-                </div>
-              ))}
-            </div>
-          </section>
-        )
-      }
+      {volunteerEventViews.length > 0 && (
+        <section class="link-section">
+          <div class="folio-rule-header section-head">
+            <h2>Volunteer opportunities</h2>
+          </div>
+          <div class="stack">
+            {volunteerEventViews.map((volunteerEvent) => (
+              <div class="inset">
+                <VolunteerItem volunteerEvent={volunteerEvent} />
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       <!-- Quick Links -->
       <section class="link-section is-muted">
@@ -67,19 +60,12 @@ const sortedLinks = [...links].sort(byPriorityDesc);
           <h2>Useful links</h2>
         </div>
         <div class="quick-links">
-          {
-            sortedLinks.map((link) => (
-              <a
-                href={link.data.link}
-                target="_blank"
-                rel="noopener noreferrer nofollow"
-                class="quick-link"
-              >
-                <span>{link.data.title}</span>
-                <span aria-hidden="true">→</span>
-              </a>
-            ))
-          }
+          {sortedLinks.map((link) => (
+            <a href={link.data.link} target="_blank" rel="noopener noreferrer nofollow" class="quick-link">
+              <span>{link.data.title}</span>
+              <span aria-hidden="true">→</span>
+            </a>
+          ))}
         </div>
       </section>
 
@@ -89,40 +75,29 @@ const sortedLinks = [...links].sort(byPriorityDesc);
           <h2>Trail equipment wishlist</h2>
         </div>
         <p class="wishlist-intro">
-          The following tools and materials support trail workdays in the park. Please{" "}
-          <a href="/contact/" class="text-link">contact us</a> to coordinate drop-off.
+          The following tools and materials support trail workdays in the park. Please{' '}
+          <a href="/contact/" class="text-link">
+            contact us
+          </a>{' '}
+          to coordinate drop-off.
         </p>
 
         <div class="wishlist-grid feature-grid">
-          {
-            wishlist.map((item) => (
-              <article class="wishlist-item">
-                <div class="media">
-                  <Image
-                    src={item.data.image}
-                    alt={item.data.imageAlt}
-                    width={220}
-                    height={220}
-                    widths={[220, 440]}
-                    sizes="(min-width: 48rem) 220px, 40vw"
-                    class="image"
-                  />
-                </div>
-                <div class="wishlist-copy">
-                  <p class="quantity">{item.data.quantityNeeded} needed</p>
-                  <h3>
-                    <a
-                      href={item.data.link}
-                      target="_blank"
-                      rel="noopener noreferrer nofollow"
-                    >
-                      {item.data.title}
-                    </a>
-                  </h3>
-                </div>
-              </article>
-            ))
-          }
+          {wishlist.map((item) => (
+            <article class="wishlist-item">
+              <div class="media">
+                <Image src={item.data.image} alt={item.data.imageAlt} width={220} height={220} widths={[220, 440]} sizes="(min-width: 48rem) 220px, 40vw" class="image" />
+              </div>
+              <div class="wishlist-copy">
+                <p class="quantity">{item.data.quantityNeeded} needed</p>
+                <h3>
+                  <a href={item.data.link} target="_blank" rel="noopener noreferrer nofollow">
+                    {item.data.title}
+                  </a>
+                </h3>
+              </div>
+            </article>
+          ))}
         </div>
       </section>
     </div>

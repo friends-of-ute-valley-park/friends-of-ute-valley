@@ -1,42 +1,39 @@
 ---
-import LeaveNoTraceSmall from "@components/LeaveNoTraceSmall.astro";
-import TeamList from "@components/TeamList.astro";
-import Layout from "@layouts/Layout.astro";
-import OldPhotos from "@components/OldPhotos.astro";
-import StatsCard from "@components/StatsCard.astro";
-import { Image, Picture } from "astro:assets";
-import PikesPeakHero from "@/assets/images/ute-valley-park-hero.jpg";
-import Logo from "@/assets/images/logos/logo-medium.jpg";
-import SurveyPreview from "@/assets/images/colorado-land-survey-preview.jpg";
+import LeaveNoTraceSmall from '@components/LeaveNoTraceSmall.astro';
+import TeamList from '@components/TeamList.astro';
+import Layout from '@layouts/Layout.astro';
+import OldPhotos from '@components/OldPhotos.astro';
+import StatsCard from '@components/StatsCard.astro';
+import { Image, Picture } from 'astro:assets';
+import PikesPeakHero from '@/assets/images/ute-valley-park-hero.jpg';
+import Logo from '@/assets/images/logos/logo-medium.jpg';
+import SurveyPreview from '@/assets/images/colorado-land-survey-preview.jpg';
 
 const stewardshipWork = [
-  "Conducts volunteer trail maintenance twice a month during the field season",
-  "Leads special restoration, corridor clearing, and cleanup projects",
-  "Raises community funds to purchase tools, seed, and park improvements",
-  "Provides visitor education on park ecology, geology, and Leave No Trace",
-  "Advocates for protecting Ute Valley Park as open space",
+  'Conducts volunteer trail maintenance twice a month during the field season',
+  'Leads special restoration, corridor clearing, and cleanup projects',
+  'Raises community funds to purchase tools, seed, and park improvements',
+  'Provides visitor education on park ecology, geology, and Leave No Trace',
+  'Advocates for protecting Ute Valley Park as open space',
 ];
 
 const awards = [
   {
-    year: "2023",
-    title: "Drew Town, Colorado Springs Parks, Recreation, and Cultural Services Volunteer of the Year Nomination",
+    year: '2023',
+    title: 'Drew Town, Colorado Springs Parks, Recreation, and Cultural Services Volunteer of the Year Nomination',
   },
-  { year: "2022", title: "TOSC Best Friends Group" },
-  { year: "2020", title: "Great Outdoors Colorado (GOCO) Award" },
-  { year: "2020", title: "Parks & Recreation Volunteer of the Year" },
-  { year: "2019", title: "David J. Collas Community Service Award" },
-  { year: "2014", title: "City Council Resolution Thanking FUVP" },
-  { year: "2014", title: "Friends Group of the Year" },
-  { year: "2013", title: "TOSC Stewardship Award" },
-  { year: "Past", title: "Dan Woods SuperGroup MVP Award" },
+  { year: '2022', title: 'TOSC Best Friends Group' },
+  { year: '2020', title: 'Great Outdoors Colorado (GOCO) Award' },
+  { year: '2020', title: 'Parks & Recreation Volunteer of the Year' },
+  { year: '2019', title: 'David J. Collas Community Service Award' },
+  { year: '2014', title: 'City Council Resolution Thanking FUVP' },
+  { year: '2014', title: 'Friends Group of the Year' },
+  { year: '2013', title: 'TOSC Stewardship Award' },
+  { year: 'Past', title: 'Dan Woods SuperGroup MVP Award' },
 ];
 ---
 
-<Layout
-  title="About"
-  description="Learn about Friends of Ute Valley Park, our mission, history, and volunteer-led work to protect and maintain Ute Valley Park in Colorado Springs."
->
+<Layout title="About" description="Learn about Friends of Ute Valley Park, our mission, history, and volunteer-led work to protect and maintain Ute Valley Park in Colorado Springs.">
   <div class="page about-page">
     <!-- Framed Split Editorial Hero -->
     <section class="subpage-hero" aria-labelledby="about-hero-title">
@@ -49,21 +46,13 @@ const awards = [
               </h1>
 
               <p class="subpage-hero__deck">
-                Friends of Ute Valley Park (FUVP) is an independent, volunteer-led nonprofit dedicated to maintaining, preserving, and educating visitors about Ute Valley Park alongside Colorado Springs park rangers.
+                Friends of Ute Valley Park (FUVP) is an independent, volunteer-led nonprofit dedicated to maintaining, preserving, and educating visitors about Ute Valley Park alongside Colorado
+                Springs park rangers.
               </p>
 
               <div class="about-emblem-row">
-                <Image
-                  src={Logo}
-                  alt="Friends of Ute Valley Park seal"
-                  width={56}
-                  height={56}
-                  densities={[1, 2]}
-                  class="about-emblem-img"
-                />
-                <p>
-                  All-volunteer 501(c)(3) public charity working for Ute Valley Park since 2012.
-                </p>
+                <Image src={Logo} alt="Friends of Ute Valley Park seal" width={56} height={56} densities={[1, 2]} class="about-emblem-img" />
+                <p>All-volunteer 501(c)(3) public charity working for Ute Valley Park since 2012.</p>
               </div>
 
               <dl class="subpage-hero__facts">
@@ -86,7 +75,7 @@ const awards = [
               <div class="subpage-hero__plate about-hero-plate">
                 <Picture
                   src={PikesPeakHero}
-                  formats={["avif"]}
+                  formats={['avif']}
                   fallbackFormat="webp"
                   alt="Sandstone ledges and ponderosa pines in Ute Valley Park looking toward Pikes Peak"
                   width={1000}
@@ -96,9 +85,7 @@ const awards = [
                   class="about-hero-photo"
                 />
               </div>
-              <figcaption class="subpage-hero__caption">
-                Looking west across Ute Valley sandstone toward Pikes Peak.
-              </figcaption>
+              <figcaption class="subpage-hero__caption">Looking west across Ute Valley sandstone toward Pikes Peak.</figcaption>
             </figure>
           </div>
         </div>
@@ -120,10 +107,18 @@ const awards = [
             <div class="sticky">
               <p class="toc-title">On this page</p>
               <nav class="links" data-about-toc aria-label="About sections">
-                <a href="#history" class="link">Our history</a>
-                <a href="#stewardship" class="link">How we care for the park</a>
-                <a href="#awards" class="link">Awards and recognition</a>
-                <a href="#structure" class="link">Organizational structure</a>
+                <a href="#history" class="link">
+                  Our history
+                </a>
+                <a href="#stewardship" class="link">
+                  How we care for the park
+                </a>
+                <a href="#awards" class="link">
+                  Awards and recognition
+                </a>
+                <a href="#structure" class="link">
+                  Organizational structure
+                </a>
               </nav>
             </div>
           </div>
@@ -135,10 +130,12 @@ const awards = [
               </div>
               <div class="prose-content">
                 <p>
-                  Friends of Ute Valley Park formed in 2012 when neighbors learned the City of Colorado Springs had an opportunity to purchase an additional 205 acres to expand the park through the Trails, Open Spaces, and Parks (TOPS) program.
+                  Friends of Ute Valley Park formed in 2012 when neighbors learned the City of Colorado Springs had an opportunity to purchase an additional 205 acres to expand the park through the
+                  Trails, Open Spaces, and Parks (TOPS) program.
                 </p>
                 <p>
-                  Working alongside the Trust for Public Land and TOPS, FUVP raised $110,000 in three and a half months to help fund the land purchase. The city finalized the acquisition between 2014 and 2015, bringing Ute Valley Park to roughly 550 acres.
+                  Working alongside the Trust for Public Land and TOPS, FUVP raised $110,000 in three and a half months to help fund the land purchase. The city finalized the acquisition between 2014
+                  and 2015, bringing Ute Valley Park to roughly 550 acres.
                 </p>
               </div>
             </div>
@@ -148,13 +145,11 @@ const awards = [
                 <h2 class="folio-rule-header__title">How we care for the park.</h2>
               </div>
               <ol class="stewardship-grid">
-                {
-                  stewardshipWork.map((item) => (
-                    <li class="stewardship-card">
-                      <p>{item}</p>
-                    </li>
-                  ))
-                }
+                {stewardshipWork.map((item) => (
+                  <li class="stewardship-card">
+                    <p>{item}</p>
+                  </li>
+                ))}
               </ol>
             </div>
 
@@ -163,14 +158,12 @@ const awards = [
                 <h2 class="folio-rule-header__title">Awards and recognition.</h2>
               </div>
               <dl class="award-list">
-                {
-                  awards.map((award) => (
-                    <div class="award-item">
-                      <dt>{award.year}</dt>
-                      <dd>{award.title}</dd>
-                    </div>
-                  ))
-                }
+                {awards.map((award) => (
+                  <div class="award-item">
+                    <dt>{award.year}</dt>
+                    <dd>{award.title}</dd>
+                  </div>
+                ))}
               </dl>
             </div>
 
@@ -180,7 +173,8 @@ const awards = [
               </div>
               <div class="structure-card editorial-folio">
                 <p class="structure-summary">
-                  Friends of Ute Valley Park is an independent 501(c)(3) public charity governed by a volunteer board and focused exclusively on maintaining, preserving, and protecting Ute Valley Park.
+                  Friends of Ute Valley Park is an independent 501(c)(3) public charity governed by a volunteer board and focused exclusively on maintaining, preserving, and protecting Ute Valley
+                  Park.
                 </p>
                 <dl class="structure-facts">
                   <div>
@@ -215,9 +209,7 @@ const awards = [
       <div class="page-section__inner gallery-stack">
         <div class="folio-rule-header gallery-intro">
           <h2 class="folio-rule-header__title">Park archives and geology.</h2>
-          <p class="folio-rule-header__deck">
-            Before residential neighborhoods grew along the western bluffs, ranching, coal mining, and sandstone formations shaped Ute Valley.
-          </p>
+          <p class="folio-rule-header__deck">Before residential neighborhoods grew along the western bluffs, ranching, coal mining, and sandstone formations shaped Ute Valley.</p>
         </div>
 
         <OldPhotos />
@@ -226,7 +218,7 @@ const awards = [
           <div class="survey-media">
             <Picture
               src={SurveyPreview}
-              formats={["avif"]}
+              formats={['avif']}
               fallbackFormat="webp"
               alt="1983 El Paso County inactive coal mine survey map preview"
               width={800}
@@ -238,14 +230,8 @@ const awards = [
           </div>
           <div class="survey-copy">
             <h3>1983 Coal Mine Survey Report</h3>
-            <p>
-              Historical Colorado Front Range inactive coal mine survey covering subsurface conditions and past mining activity beneath El Paso County open spaces.
-            </p>
-            <a
-              href="/images/maps/colorado-springs-coal-mine-survey.pdf"
-              download
-              class="button button--brand"
-            >
+            <p>Historical Colorado Front Range inactive coal mine survey covering subsurface conditions and past mining activity beneath El Paso County open spaces.</p>
+            <a href="/images/maps/colorado-springs-coal-mine-survey.pdf" download class="button button--brand">
               Download PDF report (14.8 MB)
             </a>
           </div>
@@ -259,29 +245,27 @@ const awards = [
 
 <script>
   function initAboutToc() {
-    const toc = document.querySelector<HTMLElement>("[data-about-toc]");
-    if (!toc || toc.dataset.bound === "true") return;
-    toc.dataset.bound = "true";
+    const toc = document.querySelector<HTMLElement>('[data-about-toc]');
+    if (!toc || toc.dataset.bound === 'true') return;
+    toc.dataset.bound = 'true';
 
-    const links = Array.from(
-      toc.querySelectorAll<HTMLAnchorElement>('a[href^="#"]'),
-    );
+    const links = Array.from(toc.querySelectorAll<HTMLAnchorElement>('a[href^="#"]'));
     const linkById = new Map<string, HTMLAnchorElement>();
     for (const link of links) {
-      const href = link.getAttribute("href");
-      const id = href ? href.slice(1) : "";
+      const href = link.getAttribute('href');
+      const id = href ? href.slice(1) : '';
       if (id) linkById.set(id, link);
     }
 
     const setActive = (id: string) => {
       for (const link of links) {
-        link.classList.remove("active");
-        link.removeAttribute("aria-current");
+        link.classList.remove('active');
+        link.removeAttribute('aria-current');
       }
       const active = linkById.get(id);
       if (active) {
-        active.classList.add("active");
-        active.setAttribute("aria-current", "location");
+        active.classList.add('active');
+        active.setAttribute('aria-current', 'location');
       }
     };
 
@@ -296,7 +280,7 @@ const awards = [
             if (entry.isIntersecting) setActive(entry.target.id);
           }
         },
-        { rootMargin: "-28% 0px -65% 0px", threshold: 0 },
+        { rootMargin: '-28% 0px -65% 0px', threshold: 0 },
       );
 
       for (const section of sections) observer.observe(section);
@@ -307,7 +291,7 @@ const awards = [
   }
 
   initAboutToc();
-  document.addEventListener("astro:page-load", initAboutToc);
+  document.addEventListener('astro:page-load', initAboutToc);
 </script>
 
 <style>

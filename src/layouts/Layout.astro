@@ -1,17 +1,17 @@
 ---
-import "../styles/global.css";
-import { Font } from "astro:assets";
-import { ClientRouter } from "astro:transitions";
+import '../styles/global.css';
+import { Font } from 'astro:assets';
+import { ClientRouter } from 'astro:transitions';
 
-import NavigationBar from "@components/NavigationBar.vue";
-import NavigationFooter from "@components/NavigationFooter.astro";
-import SeoHead from "@components/SeoHead.astro";
-import SocialLinks from "@components/SocialLinks.astro";
-import VolunteerBanner from "@components/VolunteerBanner.astro";
+import NavigationBar from '@components/NavigationBar.vue';
+import NavigationFooter from '@components/NavigationFooter.astro';
+import SeoHead from '@components/SeoHead.astro';
+import SocialLinks from '@components/SocialLinks.astro';
+import VolunteerBanner from '@components/VolunteerBanner.astro';
 
-import { getUpcomingVolunteerEvents } from "@/utils/content";
-import type { JsonLdNode } from "@/utils/seo";
-import type { SocialCardSpec } from "@/utils/socialCardSpec";
+import { getUpcomingVolunteerEvents } from '@/utils/content';
+import type { JsonLdNode } from '@/utils/seo';
+import type { SocialCardSpec } from '@/utils/socialCardSpec';
 const upcomingVolunteerEvents = await getUpcomingVolunteerEvents();
 const volunteerEventSummaries = upcomingVolunteerEvents.map(({ data: { date, time } }) => ({ date, time }));
 
@@ -19,7 +19,7 @@ export interface Props {
   title: string;
   description?: string;
   immersive?: boolean;
-  ogType?: "website" | "article";
+  ogType?: 'website' | 'article';
   ogTitle?: string;
   ogDescription?: string;
   socialCard?: SocialCardSpec;
@@ -31,7 +31,7 @@ export interface Props {
 
 const {
   title,
-  description = "Friends of Ute Valley Park is a volunteer-led nonprofit helping protect, restore, and advocate for Ute Valley Park in Colorado Springs.",
+  description = 'Friends of Ute Valley Park is a volunteer-led nonprofit helping protect, restore, and advocate for Ute Valley Park in Colorado Springs.',
   immersive = false,
   ogType,
   ogTitle,
@@ -70,7 +70,9 @@ const {
   <ClientRouter />
 
   <body>
-    <a href="#main-content" class="skip-link">Skip to main content</a>
+    <a href="#main-content" class="skip-link">
+      Skip to main content
+    </a>
     <div class="site-shell">
       {!immersive && <VolunteerBanner events={volunteerEventSummaries} />}
       <NavigationBar page={Astro.url.pathname} immersive={immersive} client:load>

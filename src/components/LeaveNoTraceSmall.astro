@@ -1,7 +1,7 @@
 ---
-import { Image } from "astro:assets";
-import EngagementPanel from "./EngagementPanel.astro";
-import lntLogo from "../assets/images/logos/leave-no-trace.png";
+import { Image } from 'astro:assets';
+import EngagementPanel from './EngagementPanel.astro';
+import lntLogo from '../assets/images/logos/leave-no-trace.png';
 ---
 
 <div class="lnt-small">
@@ -22,14 +22,7 @@ import lntLogo from "../assets/images/logos/leave-no-trace.png";
 
     <div slot="main" class="partner">
       <a href="https://www.lnt.org" target="_blank" rel="noopener noreferrer nofollow" class="logo-link">
-        <Image
-          src={lntLogo}
-          format="png"
-          width={192}
-          densities={[1, 2]}
-          alt="Leave No Trace Gold Standard Site logo"
-          class="logo"
-        />
+        <Image src={lntLogo} format="png" width={192} densities={[1, 2]} alt="Leave No Trace Gold Standard Site logo" class="logo" />
       </a>
       <span>Leave No Trace Gold Standard Site partner (opens lnt.org)</span>
     </div>

@@ -1,15 +1,12 @@
 ---
-import Layout from "@layouts/Layout.astro";
-import { Picture } from "astro:assets";
-import { getCollection } from "astro:content";
+import Layout from '@layouts/Layout.astro';
+import { Picture } from 'astro:assets';
+import { getCollection } from 'astro:content';
 
-const volunteerSpotlights = await getCollection("volunteer-spotlight");
+const volunteerSpotlights = await getCollection('volunteer-spotlight');
 ---
 
-<Layout
-  title="Volunteer Spotlight"
-  description="Meet the volunteers behind Friends of Ute Valley Park and read spotlight stories from community stewards."
->
+<Layout title="Volunteer Spotlight" description="Meet the volunteers behind Friends of Ute Valley Park and read spotlight stories from community stewards.">
   <div class="page spotlight-index">
     <!-- Masthead Utility Hero -->
     <section class="subpage-hero" aria-labelledby="spotlight-hero-title">
@@ -20,9 +17,7 @@ const volunteerSpotlights = await getCollection("volunteer-spotlight");
               <h1 id="spotlight-hero-title" class="subpage-hero__title">
                 Volunteer spotlight.
               </h1>
-              <p class="subpage-hero__deck">
-                Stories and reflections from the neighbors, crew leaders, and trail stewards who keep Ute Valley Park healthy year after year.
-              </p>
+              <p class="subpage-hero__deck">Stories and reflections from the neighbors, crew leaders, and trail stewards who keep Ute Valley Park healthy year after year.</p>
             </div>
 
             <aside class="subpage-hero__aside-box" aria-label="Get involved">
@@ -31,7 +26,9 @@ const volunteerSpotlights = await getCollection("volunteer-spotlight");
                 <li>No experience needed</li>
                 <li>Tools and gloves provided</li>
                 <li>
-                  <a href="/volunteer/" class="text-link">See upcoming workdays →</a>
+                  <a href="/volunteer/" class="text-link">
+                    See upcoming workdays →
+                  </a>
                 </li>
               </ul>
             </aside>
@@ -44,35 +41,30 @@ const volunteerSpotlights = await getCollection("volunteer-spotlight");
     <section class="page-section page-section--surface">
       <div class="page-section__inner">
         <div class="spotlight-grid">
-          {
-            volunteerSpotlights.map((spotlight) => (
-              <a
-                href={`/volunteerspotlight/${spotlight.id}/`}
-                class="spotlight-card editorial-folio media-zoom-parent"
-              >
-                <div class="media">
-                  <Picture
-                    class="image media-cover media-zoom"
-                    src={spotlight.data.images[0].image}
-                    formats={["avif"]}
-                    fallbackFormat="webp"
-                    alt={spotlight.data.name}
-                    width={540}
-                    height={540}
-                    position="top"
-                    widths={[400, 540, 800]}
-                    sizes="(min-width: 100rem) 540px, (min-width: 64rem) 33vw, (min-width: 48rem) 50vw, 100vw"
-                  />
-                </div>
+          {volunteerSpotlights.map((spotlight) => (
+            <a href={`/volunteerspotlight/${spotlight.id}/`} class="spotlight-card editorial-folio media-zoom-parent">
+              <div class="media">
+                <Picture
+                  class="image media-cover media-zoom"
+                  src={spotlight.data.images[0].image}
+                  formats={['avif']}
+                  fallbackFormat="webp"
+                  alt={spotlight.data.name}
+                  width={540}
+                  height={540}
+                  position="top"
+                  widths={[400, 540, 800]}
+                  sizes="(min-width: 100rem) 540px, (min-width: 64rem) 33vw, (min-width: 48rem) 50vw, 100vw"
+                />
+              </div>
 
-                <div class="body">
-                  <h2 class="title card-title">{spotlight.data.name}</h2>
-                  <p class="excerpt">{spotlight.data.intro}</p>
-                  <span class="read-link">Read spotlight →</span>
-                </div>
-              </a>
-            ))
-          }
+              <div class="body">
+                <h2 class="title card-title">{spotlight.data.name}</h2>
+                <p class="excerpt">{spotlight.data.intro}</p>
+                <span class="read-link">Read spotlight →</span>
+              </div>
+            </a>
+          ))}
         </div>
       </div>
     </section>

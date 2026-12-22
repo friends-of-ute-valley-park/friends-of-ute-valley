@@ -1,19 +1,16 @@
 ---
-import Layout from "@layouts/Layout.astro";
-import Card from "@components/Card.astro";
-import { Picture } from "astro:assets";
-import { formatShortMonthDayYear } from "@/utils/date";
-import { getPublishedNewsEntries } from "@/utils/content";
+import Layout from '@layouts/Layout.astro';
+import Card from '@components/Card.astro';
+import { Picture } from 'astro:assets';
+import { formatShortMonthDayYear } from '@/utils/date';
+import { getPublishedNewsEntries } from '@/utils/content';
 
 const publishedNewsEntries = await getPublishedNewsEntries();
 const leadPost = publishedNewsEntries[0];
 const archivePosts = publishedNewsEntries.slice(1);
 ---
 
-<Layout
-  title="News"
-  description="Latest Friends of Ute Valley Park news, announcements, and stewardship updates from Ute Valley Park in Colorado Springs."
->
+<Layout title="News" description="Latest Friends of Ute Valley Park news, announcements, and stewardship updates from Ute Valley Park in Colorado Springs.">
   <div class="page news-page">
     <!-- Masthead Utility Hero -->
     <section class="subpage-hero" aria-labelledby="news-hero-title">
@@ -24,9 +21,7 @@ const archivePosts = publishedNewsEntries.slice(1);
               <h1 id="news-hero-title" class="subpage-hero__title">
                 News and park dispatches.
               </h1>
-              <p class="subpage-hero__deck">
-                Stewardship updates, project recaps, seasonal notices, and community announcements from Friends of Ute Valley Park.
-              </p>
+              <p class="subpage-hero__deck">Stewardship updates, project recaps, seasonal notices, and community announcements from Friends of Ute Valley Park.</p>
             </div>
 
             <aside class="subpage-hero__aside-box" aria-label="Archive summary">
@@ -34,7 +29,9 @@ const archivePosts = publishedNewsEntries.slice(1);
               <ul class="subpage-hero__aside-list">
                 <li>{publishedNewsEntries.length} published dispatches</li>
                 <li>
-                  <a href="/volunteer/#newsletter" class="text-link">Subscribe to updates</a>
+                  <a href="/volunteer/#newsletter" class="text-link">
+                    Subscribe to updates
+                  </a>
                 </li>
               </ul>
             </aside>
@@ -43,40 +40,38 @@ const archivePosts = publishedNewsEntries.slice(1);
       </div>
     </section>
 
-    {
-      leadPost && (
-        <section class="page-section page-section--surface" aria-labelledby="lead-dispatch-title">
-          <div class="page-section__inner">
-            <article class="lead-dispatch editorial-folio">
-              <a href={`/news/${leadPost.id}/`} class="lead-dispatch__link">
-                <div class="lead-dispatch__media">
-                  <Picture
-                    src={leadPost.data.coverImage}
-                    formats={["avif"]}
-                    fallbackFormat="webp"
-                    width={960}
-                    height={600}
-                    widths={[540, 960]}
-                    sizes="(min-width: 64rem) 52vw, 94vw"
-                    priority
-                    alt={leadPost.data.title}
-                    class="lead-dispatch__photo"
-                  />
-                </div>
-                <div class="lead-dispatch__body">
-                  <time class="lead-dispatch__date" datetime={leadPost.data.publishedOn.toISOString()}>
-                    {formatShortMonthDayYear(leadPost.data.publishedOn)}
-                  </time>
-                  <h2 id="lead-dispatch-title">{leadPost.data.title}</h2>
-                  <p>{leadPost.data.previewText}</p>
-                  <span class="lead-dispatch__cta">Read full dispatch →</span>
-                </div>
-              </a>
-            </article>
-          </div>
-        </section>
-      )
-    }
+    {leadPost && (
+      <section class="page-section page-section--surface" aria-labelledby="lead-dispatch-title">
+        <div class="page-section__inner">
+          <article class="lead-dispatch editorial-folio">
+            <a href={`/news/${leadPost.id}/`} class="lead-dispatch__link">
+              <div class="lead-dispatch__media">
+                <Picture
+                  src={leadPost.data.coverImage}
+                  formats={['avif']}
+                  fallbackFormat="webp"
+                  width={960}
+                  height={600}
+                  widths={[540, 960]}
+                  sizes="(min-width: 64rem) 52vw, 94vw"
+                  priority
+                  alt={leadPost.data.title}
+                  class="lead-dispatch__photo"
+                />
+              </div>
+              <div class="lead-dispatch__body">
+                <time class="lead-dispatch__date" datetime={leadPost.data.publishedOn.toISOString()}>
+                  {formatShortMonthDayYear(leadPost.data.publishedOn)}
+                </time>
+                <h2 id="lead-dispatch-title">{leadPost.data.title}</h2>
+                <p>{leadPost.data.previewText}</p>
+                <span class="lead-dispatch__cta">Read full dispatch →</span>
+              </div>
+            </a>
+          </article>
+        </div>
+      </section>
+    )}
 
     <!-- Earlier Dispatches Grid -->
     <section class="page-section" aria-labelledby="archive-heading">
@@ -88,17 +83,9 @@ const archivePosts = publishedNewsEntries.slice(1);
         </div>
 
         <div class="news-list">
-          {
-            archivePosts.map((post) => (
-              <Card
-                title={post.data.title}
-                previewText={post.data.previewText}
-                image={post.data.coverImage}
-                href={post.id}
-                publishedOn={post.data.publishedOn}
-              />
-            ))
-          }
+          {archivePosts.map((post) => (
+            <Card title={post.data.title} previewText={post.data.previewText} image={post.data.coverImage} href={post.id} publishedOn={post.data.publishedOn} />
+          ))}
         </div>
       </div>
     </section>

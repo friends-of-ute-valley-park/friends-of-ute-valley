@@ -1,106 +1,106 @@
 ---
-import { Picture } from "astro:assets";
-import Layout from "@layouts/Layout.astro";
-import { buildBreadcrumbJsonLd } from "@/utils/seo";
+import { Picture } from 'astro:assets';
+import Layout from '@layouts/Layout.astro';
+import { buildBreadcrumbJsonLd } from '@/utils/seo';
 
-import DogImage from "../../assets/images/dog.jpg";
-import FreyjaPup from "../../assets/images/dogs/freyja_pup.jpg";
-import SweetLife from "../../assets/images/dogs/the.sweet.life.of.five.jpg";
-import LoganRescue from "../../assets/images/dogs/logan.and.the.rescue.crew.jpg";
-import Marisslh from "../../assets/images/dogs/marisslh.jpg";
-import RedRockCanyon from "../../assets/images/other-parks/red-rock-canyon-open-space.jpg";
-import PalmerPark from "../../assets/images/other-parks/palmer-park.jpg";
-import GardenOfTheGods from "../../assets/images/other-parks/garden-of-the-gods.jpg";
-import RampartDogPark from "../../assets/images/other-parks/rampart-dog-park.jpg";
+import DogImage from '../../assets/images/dog.jpg';
+import FreyjaPup from '../../assets/images/dogs/freyja_pup.jpg';
+import SweetLife from '../../assets/images/dogs/the.sweet.life.of.five.jpg';
+import LoganRescue from '../../assets/images/dogs/logan.and.the.rescue.crew.jpg';
+import Marisslh from '../../assets/images/dogs/marisslh.jpg';
+import RedRockCanyon from '../../assets/images/other-parks/red-rock-canyon-open-space.jpg';
+import PalmerPark from '../../assets/images/other-parks/palmer-park.jpg';
+import GardenOfTheGods from '../../assets/images/other-parks/garden-of-the-gods.jpg';
+import RampartDogPark from '../../assets/images/other-parks/rampart-dog-park.jpg';
 
 const featuredDogs = [
-  { src: FreyjaPup, handle: "freyja_pup" },
-  { src: SweetLife, handle: "the.sweet.life.of.five" },
-  { src: LoganRescue, handle: "logan.and.the.rescue.crew" },
-  { src: Marisslh, handle: "marisslh" },
+  { src: FreyjaPup, handle: 'freyja_pup' },
+  { src: SweetLife, handle: 'the.sweet.life.of.five' },
+  { src: LoganRescue, handle: 'logan.and.the.rescue.crew' },
+  { src: Marisslh, handle: 'marisslh' },
 ];
 
 const otherParks = [
   {
-    name: "Rampart Dog Park",
+    name: 'Rampart Dog Park',
     image: RampartDogPark,
-    type: "Fenced off-leash",
-    distance: "6.6 miles",
-    time: "15 minutes",
-    mapLink: "https://goo.gl/maps/UEAzoaFGxCTFi7Qo9",
-    cityLink: "https://coloradosprings.gov/parks/page/rampart-park",
+    type: 'Fenced off-leash',
+    distance: '6.6 miles',
+    time: '15 minutes',
+    mapLink: 'https://goo.gl/maps/UEAzoaFGxCTFi7Qo9',
+    cityLink: 'https://coloradosprings.gov/parks/page/rampart-park',
   },
   {
-    name: "Garden of the Gods",
+    name: 'Garden of the Gods',
     image: GardenOfTheGods,
-    type: "Unfenced area",
-    distance: "6.9 miles",
-    time: "14 minutes",
-    mapLink: "https://goo.gl/maps/Vj2851x6X2JSNeX76",
-    cityLink: "https://coloradosprings.gov/parks/page/garden-gods",
+    type: 'Unfenced area',
+    distance: '6.9 miles',
+    time: '14 minutes',
+    mapLink: 'https://goo.gl/maps/Vj2851x6X2JSNeX76',
+    cityLink: 'https://coloradosprings.gov/parks/page/garden-gods',
   },
   {
-    name: "Red Rock Canyon Open Space",
+    name: 'Red Rock Canyon Open Space',
     image: RedRockCanyon,
-    type: "Unfenced area",
-    distance: "7.5 miles",
-    time: "15 minutes",
-    mapLink: "https://goo.gl/maps/qAKchVJRqyTYUc8v9",
-    cityLink: "https://coloradosprings.gov/parks/page/red-rock-canyon-open-space",
+    type: 'Unfenced area',
+    distance: '7.5 miles',
+    time: '15 minutes',
+    mapLink: 'https://goo.gl/maps/qAKchVJRqyTYUc8v9',
+    cityLink: 'https://coloradosprings.gov/parks/page/red-rock-canyon-open-space',
   },
   {
-    name: "Palmer Park",
+    name: 'Palmer Park',
     image: PalmerPark,
-    type: "Fenced dog park",
-    distance: "9.8 miles",
-    time: "20 minutes",
-    mapLink: "https://goo.gl/maps/sgxAgR8Mnjr86Qt98",
-    cityLink: "https://coloradosprings.gov/parks/page/palmer-park",
+    type: 'Fenced dog park',
+    distance: '9.8 miles',
+    time: '20 minutes',
+    mapLink: 'https://goo.gl/maps/sgxAgR8Mnjr86Qt98',
+    cityLink: 'https://coloradosprings.gov/parks/page/palmer-park',
   },
 ];
 
 const reasons = [
   {
-    title: "City ordinance",
-    text: "Colorado Springs Ordinance 6.7.107 requires dogs to stay on a leash. Violations carry fines ranging from $50 to $150.",
+    title: 'City ordinance',
+    text: 'Colorado Springs Ordinance 6.7.107 requires dogs to stay on a leash. Violations carry fines ranging from $50 to $150.',
   },
   {
-    title: "Courtesy to other visitors",
-    text: "Not every hiker, child, or leashed dog is comfortable being approached. Staying leashed keeps singletrack welcoming for everyone.",
+    title: 'Courtesy to other visitors',
+    text: 'Not every hiker, child, or leashed dog is comfortable being approached. Staying leashed keeps singletrack welcoming for everyone.',
   },
   {
-    title: "Wildlife protection",
-    text: "Ute Valley is home to deer, foxes, and ground-nesting birds. Keeping dogs leashed prevents wildlife from being chased or stressed.",
+    title: 'Wildlife protection',
+    text: 'Ute Valley is home to deer, foxes, and ground-nesting birds. Keeping dogs leashed prevents wildlife from being chased or stressed.',
   },
   {
-    title: "Rattlesnake safety",
-    text: "Prairie rattlesnakes live in the park during warm months. Keeping dogs close on trail reduces dangerous encounters.",
+    title: 'Rattlesnake safety',
+    text: 'Prairie rattlesnakes live in the park during warm months. Keeping dogs close on trail reduces dangerous encounters.',
   },
 ];
 
 const rules = [
   {
-    title: "Leash required everywhere",
-    text: "There are no off-leash zones inside Ute Valley Park. Keep dogs on a hand-held leash at all times.",
+    title: 'Leash required everywhere',
+    text: 'There are no off-leash zones inside Ute Valley Park. Keep dogs on a hand-held leash at all times.',
   },
   {
-    title: "Pack out all pet waste",
-    text: "Carry waste bags all the way to a trailhead receptacle; never leave bags along the edge of the trail.",
+    title: 'Pack out all pet waste',
+    text: 'Carry waste bags all the way to a trailhead receptacle; never leave bags along the edge of the trail.',
   },
   {
-    title: "Keep dogs on designated trails",
-    text: "Keeping paws on durable tread protects fragile prairie grasses and shallow ponderosa pine roots.",
+    title: 'Keep dogs on designated trails',
+    text: 'Keeping paws on durable tread protects fragile prairie grasses and shallow ponderosa pine roots.',
   },
   {
-    title: "Review full park rules",
-    text: "Seasonal park hours and trailhead etiquette apply across all 550 acres.",
+    title: 'Review full park rules',
+    text: 'Seasonal park hours and trailhead etiquette apply across all 550 acres.',
   },
 ];
 const dogsJsonLd = [
   buildBreadcrumbJsonLd([
-    { name: "Home", path: "/" },
-    { name: "Visit", path: "/visit/" },
-    { name: "Dogs at Ute Valley Park", path: "/leavenotrace/dogs/" },
+    { name: 'Home', path: '/' },
+    { name: 'Visit', path: '/visit/' },
+    { name: 'Dogs at Ute Valley Park', path: '/leavenotrace/dogs/' },
   ]),
 ];
 ---
@@ -109,8 +109,7 @@ const dogsJsonLd = [
   title="Dogs at Ute Valley Park"
   description="Dog rules for Ute Valley Park: leash requirements, safety guidance, and nearby off-leash dog parks in Colorado Springs."
   ogType="article"
-  jsonLd={dogsJsonLd}
->
+  jsonLd={dogsJsonLd}>
   <div class="page dogs-page">
     <!-- Framed Split Editorial Hero -->
     <section class="subpage-hero" aria-labelledby="dogs-hero-title">
@@ -138,35 +137,26 @@ const dogsJsonLd = [
 
             <div class="dogs-mosaic editorial-folio" aria-label="Community dogs visiting Ute Valley Park">
               <div class="dogs-mosaic__grid">
-                {
-                  featuredDogs.map((dog) => (
-                    <figure class="dogs-mosaic__cell">
-                      <a
-                        href={`https://instagram.com/${dog.handle}`}
-                        target="_blank"
-                        rel="noopener noreferrer nofollow"
-                        class="dogs-mosaic__link"
-                      >
-                        <div class="dogs-mosaic__frame">
-                          <Picture
-                            src={dog.src}
-                            formats={["avif"]}
-                            fallbackFormat="webp"
-                            alt={`Dog visiting Ute Valley Park (@${dog.handle})`}
-                            width={380}
-                            height={380}
-                            widths={[200, 380, 640]}
-                            sizes="(min-width: 64rem) 20vw, 44vw"
-                            class="dog-mosaic-photo"
-                          />
-                        </div>
-                        <figcaption class="dogs-mosaic__caption">
-                          @{dog.handle}
-                        </figcaption>
-                      </a>
-                    </figure>
-                  ))
-                }
+                {featuredDogs.map((dog) => (
+                  <figure class="dogs-mosaic__cell">
+                    <a href={`https://instagram.com/${dog.handle}`} target="_blank" rel="noopener noreferrer nofollow" class="dogs-mosaic__link">
+                      <div class="dogs-mosaic__frame">
+                        <Picture
+                          src={dog.src}
+                          formats={['avif']}
+                          fallbackFormat="webp"
+                          alt={`Dog visiting Ute Valley Park (@${dog.handle})`}
+                          width={380}
+                          height={380}
+                          widths={[200, 380, 640]}
+                          sizes="(min-width: 64rem) 20vw, 44vw"
+                          class="dog-mosaic-photo"
+                        />
+                      </div>
+                      <figcaption class="dogs-mosaic__caption">@{dog.handle}</figcaption>
+                    </a>
+                  </figure>
+                ))}
               </div>
             </div>
           </div>
@@ -189,7 +179,7 @@ const dogsJsonLd = [
               <div class="dog-feature-plate">
                 <Picture
                   src={DogImage}
-                  formats={["avif"]}
+                  formats={['avif']}
                   fallbackFormat="webp"
                   alt="Dog sitting calmly on a leash in Ute Valley Park"
                   width={560}
@@ -199,9 +189,7 @@ const dogsJsonLd = [
                   class="dog-feature-img"
                 />
               </div>
-              <figcaption class="subpage-hero__caption">
-                Keeping dogs close on trail protects wildlife and prevents rattlesnake bites.
-              </figcaption>
+              <figcaption class="subpage-hero__caption">Keeping dogs close on trail protects wildlife and prevents rattlesnake bites.</figcaption>
             </figure>
           </div>
 
@@ -209,27 +197,23 @@ const dogsJsonLd = [
             <div>
               <h3 class="ledger-group-title">Why leashes are required</h3>
               <div class="rule-cards feature-grid feature-grid--two">
-                {
-                  reasons.map((item) => (
-                    <article class="rule-card">
-                      <h4>{item.title}</h4>
-                      <p>{item.text}</p>
-                    </article>
-                  ))
-                }
+                {reasons.map((item) => (
+                  <article class="rule-card">
+                    <h4>{item.title}</h4>
+                    <p>{item.text}</p>
+                  </article>
+                ))}
               </div>
             </div>
 
             <div>
               <h3 class="ledger-group-title">Checklist for your visit</h3>
               <ul class="rule-checklist">
-                {
-                  rules.map((item) => (
-                    <li>
-                      <strong>{item.title}:</strong> {item.text}
-                    </li>
-                  ))
-                }
+                {rules.map((item) => (
+                  <li>
+                    <strong>{item.title}:</strong> {item.text}
+                  </li>
+                ))}
               </ul>
               <div class="rules-footer-link">
                 <a href="/rules/" class="text-link">
@@ -250,62 +234,53 @@ const dogsJsonLd = [
             <h2 id="off-leash-heading" class="folio-rule-header__title">
               Off-leash dog parks nearby.
             </h2>
-            <p class="folio-rule-header__deck">
-              If your dog wants off-leash room to run, several Colorado Springs parks offer dedicated areas nearby.
-            </p>
+            <p class="folio-rule-header__deck">If your dog wants off-leash room to run, several Colorado Springs parks offer dedicated areas nearby.</p>
           </div>
-          <a
-            href="https://coloradosprings.gov/parks/page/dog-parks?mlid=4736"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="text-link"
-          >
+          <a href="https://coloradosprings.gov/parks/page/dog-parks?mlid=4736" target="_blank" rel="noopener noreferrer" class="text-link">
             City dog parks directory →
           </a>
         </div>
 
         <div class="dog-park-grid">
-          {
-            otherParks.map((park) => (
-              <article class="dog-park-card editorial-folio">
-                <div class="dog-park-media">
-                  <Picture
-                    src={park.image}
-                    formats={["avif"]}
-                    fallbackFormat="webp"
-                    alt={park.name}
-                    width={420}
-                    height={262}
-                    widths={[384, 480]}
-                    sizes="(min-width: 64rem) 22vw, (min-width: 40rem) 46vw, 94vw"
-                    class="dog-park-img"
-                  />
-                </div>
-                <div class="dog-park-body">
-                  <p class="dog-park-type">{park.type}</p>
-                  <h3>{park.name}</h3>
-                  <dl class="dog-park-stats">
-                    <div>
-                      <dt>Distance</dt>
-                      <dd>{park.distance}</dd>
-                    </div>
-                    <div>
-                      <dt>Drive time</dt>
-                      <dd>{park.time}</dd>
-                    </div>
-                  </dl>
-                  <div class="dog-park-links">
-                    <a href={park.mapLink} target="_blank" rel="noopener noreferrer">
-                      Directions →
-                    </a>
-                    <a href={park.cityLink} target="_blank" rel="noopener noreferrer">
-                      Park page →
-                    </a>
+          {otherParks.map((park) => (
+            <article class="dog-park-card editorial-folio">
+              <div class="dog-park-media">
+                <Picture
+                  src={park.image}
+                  formats={['avif']}
+                  fallbackFormat="webp"
+                  alt={park.name}
+                  width={420}
+                  height={262}
+                  widths={[384, 480]}
+                  sizes="(min-width: 64rem) 22vw, (min-width: 40rem) 46vw, 94vw"
+                  class="dog-park-img"
+                />
+              </div>
+              <div class="dog-park-body">
+                <p class="dog-park-type">{park.type}</p>
+                <h3>{park.name}</h3>
+                <dl class="dog-park-stats">
+                  <div>
+                    <dt>Distance</dt>
+                    <dd>{park.distance}</dd>
                   </div>
+                  <div>
+                    <dt>Drive time</dt>
+                    <dd>{park.time}</dd>
+                  </div>
+                </dl>
+                <div class="dog-park-links">
+                  <a href={park.mapLink} target="_blank" rel="noopener noreferrer">
+                    Directions →
+                  </a>
+                  <a href={park.cityLink} target="_blank" rel="noopener noreferrer">
+                    Park page →
+                  </a>
                 </div>
-              </article>
-            ))
-          }
+              </div>
+            </article>
+          ))}
         </div>
       </div>
     </section>

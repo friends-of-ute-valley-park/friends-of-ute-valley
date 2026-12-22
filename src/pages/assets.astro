@@ -1,49 +1,46 @@
 ---
-import Layout from "@layouts/Layout.astro";
+import Layout from '@layouts/Layout.astro';
 
 const logos = [
   {
-    src: "/images/logo-small.jpg",
+    src: '/images/logo-small.jpg',
     width: 200,
     height: 195,
-    alt: "Small utility logo",
-    desc: "Compact square seal suitable for avatars and badges.",
+    alt: 'Small utility logo',
+    desc: 'Compact square seal suitable for avatars and badges.',
   },
   {
-    src: "/images/logo-medium.jpg",
+    src: '/images/logo-medium.jpg',
     width: 500,
     height: 488,
-    alt: "Medium logo",
-    desc: "Medium-format seal for newsletters, flyers, and web embeds.",
+    alt: 'Medium logo',
+    desc: 'Medium-format seal for newsletters, flyers, and web embeds.',
   },
   {
-    src: "/images/logo-full.jpg",
+    src: '/images/logo-full.jpg',
     width: 1068,
     height: 1042,
-    alt: "Full-size logo",
-    desc: "Standard full-resolution JPG emblem for general publication.",
+    alt: 'Full-size logo',
+    desc: 'Standard full-resolution JPG emblem for general publication.',
   },
   {
-    src: "/images/logo-full-uncompressed.jpg",
+    src: '/images/logo-full-uncompressed.jpg',
     width: 1068,
     height: 1042,
-    alt: "Uncompressed source logo",
-    desc: "Minimal-compression JPG master file for print and kiosk signage.",
+    alt: 'Uncompressed source logo',
+    desc: 'Minimal-compression JPG master file for print and kiosk signage.',
   },
   {
-    src: "/images/logo-stickers.png",
+    src: '/images/logo-stickers.png',
     width: 1181,
     height: 1181,
-    alt: "Sticker-cut PNG logo",
-    desc: "Transparent-edge PNG layout sized for decals and community gear.",
+    alt: 'Sticker-cut PNG logo',
+    desc: 'Transparent-edge PNG layout sized for decals and community gear.',
   },
 ];
 ---
 
-<Layout
-  title="Assets"
-  description="Download official Friends of Ute Valley Park brand assets and logos for approved community, partner, and media use."
->
+<Layout title="Assets" description="Download official Friends of Ute Valley Park brand assets and logos for approved community, partner, and media use.">
   <div class="page assets-page">
     <!-- Masthead Utility Hero -->
     <section class="subpage-hero" aria-labelledby="assets-hero-title">
@@ -54,9 +51,7 @@ const logos = [
               <h1 id="assets-hero-title" class="subpage-hero__title">
                 Brand assets.
               </h1>
-              <p class="subpage-hero__deck">
-                Official visual markers and logos for authorized partner communications, trailhead signage, community events, and media reporting.
-              </p>
+              <p class="subpage-hero__deck">Official visual markers and logos for authorized partner communications, trailhead signage, community events, and media reporting.</p>
             </div>
 
             <aside class="subpage-hero__aside-box" aria-label="Asset usage">
@@ -64,7 +59,9 @@ const logos = [
               <ul class="subpage-hero__aside-list">
                 <li>JPG and PNG masters included</li>
                 <li>
-                  <a href="/contact/" class="text-link">Ask about partner usage →</a>
+                  <a href="/contact/" class="text-link">
+                    Ask about partner usage →
+                  </a>
                 </li>
               </ul>
             </aside>
@@ -77,34 +74,27 @@ const logos = [
     <section class="page-section page-section--surface">
       <div class="page-section__inner">
         <div class="assets-grid">
-          {
-            logos.map((logo) => (
-              <article class="asset-card editorial-folio">
-                <div class="media">
-                  <img
-                    src={logo.src}
-                    alt={logo.alt}
-                    width={logo.width}
-                    height={logo.height}
-                    loading="lazy"
-                    decoding="async"
-                  />
+          {logos.map((logo) => (
+            <article class="asset-card editorial-folio">
+              <div class="media">
+                <img src={logo.src} alt={logo.alt} width={logo.width} height={logo.height} loading="lazy" decoding="async" />
+              </div>
+              <div class="body">
+                <div>
+                  <h2>{logo.alt}</h2>
+                  <p class="dims">
+                    {logo.width} × {logo.height} px
+                  </p>
+                  <p class="desc">{logo.desc}</p>
                 </div>
-                <div class="body">
-                  <div>
-                    <h2>{logo.alt}</h2>
-                    <p class="dims">{logo.width} × {logo.height} px</p>
-                    <p class="desc">{logo.desc}</p>
-                  </div>
-                  <div>
-                    <a href={logo.src} download class="button button--quiet">
-                      Download file
-                    </a>
-                  </div>
+                <div>
+                  <a href={logo.src} download class="button button--quiet">
+                    Download file
+                  </a>
                 </div>
-              </article>
-            ))
-          }
+              </div>
+            </article>
+          ))}
         </div>
       </div>
     </section>

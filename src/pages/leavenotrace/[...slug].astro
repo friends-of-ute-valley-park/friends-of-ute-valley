@@ -1,12 +1,12 @@
 ---
-import { getCollection, render } from "astro:content";
-import Layout from "../../layouts/Layout.astro";
-import { buildBreadcrumbJsonLd } from "@/utils/seo";
-import { buildLeaveNoTraceCardSpec } from "@/utils/socialCardCatalog";
-import { Picture } from "astro:assets";
+import { getCollection, render } from 'astro:content';
+import Layout from '../../layouts/Layout.astro';
+import { buildBreadcrumbJsonLd } from '@/utils/seo';
+import { buildLeaveNoTraceCardSpec } from '@/utils/socialCardCatalog';
+import { Picture } from 'astro:assets';
 
 export async function getStaticPaths() {
-  const leavenotraceEntries = await getCollection("leavenotrace");
+  const leavenotraceEntries = await getCollection('leavenotrace');
   return leavenotraceEntries.map((entry) => ({
     params: { slug: entry.id },
     props: { entry },
@@ -18,34 +18,28 @@ const { Content } = await render(entry);
 const socialCard = await buildLeaveNoTraceCardSpec(entry);
 const lntJsonLd = [
   buildBreadcrumbJsonLd([
-    { name: "Home", path: "/" },
-    { name: "Visit", path: "/visit/" },
+    { name: 'Home', path: '/' },
+    { name: 'Visit', path: '/visit/' },
     { name: entry.data.title, path: `/leavenotrace/${entry.id}/` },
   ]),
 ];
 ---
 
-<Layout
-  title={entry.data.title}
-  description={entry.data.topText}
-  ogType="article"
-  socialCard={socialCard}
-  jsonLd={lntJsonLd}
->
+<Layout title={entry.data.title} description={entry.data.topText} ogType="article" socialCard={socialCard} jsonLd={lntJsonLd}>
   <div class="page lnt-guide">
     <!-- Record Detail Hero -->
     <section class="subpage-hero" aria-labelledby="lnt-entry-title">
       <div class="subpage-hero__inner">
         <div class="subpage-hero__masthead">
-          <a href="/visit/" class="subpage-hero__back">← Plan your visit</a>
+          <a href="/visit/" class="subpage-hero__back">
+            ← Plan your visit
+          </a>
           <div class="subpage-hero__copy">
             <p class="subpage-hero__record-meta">Leave No Trace Field Guide</p>
             <h1 id="lnt-entry-title" class="subpage-hero__title">
               {entry.data.title}
             </h1>
-            <p class="subpage-hero__deck">
-              {entry.data.topText}
-            </p>
+            <p class="subpage-hero__deck">{entry.data.topText}</p>
           </div>
         </div>
       </div>
@@ -67,7 +61,7 @@ const lntJsonLd = [
                 <div class="photo-box">
                   <Picture
                     class="image"
-                    formats={["avif"]}
+                    formats={['avif']}
                     fallbackFormat="webp"
                     width={576}
                     height={432}

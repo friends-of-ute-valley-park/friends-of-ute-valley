@@ -1,52 +1,40 @@
 ---
-import InformationCircleIcon from "~icons/heroicons/information-circle";
+import InformationCircleIcon from '~icons/heroicons/information-circle';
 
 interface Props {
   height?: string;
   mobileHeight?: string;
 }
 
-const { height = "520px", mobileHeight = height } = Astro.props;
-const formPath = "/embed/donation-form/support-ute-valley-park";
+const { height = '520px', mobileHeight = height } = Astro.props;
+const formPath = '/embed/donation-form/support-ute-valley-park';
 const formUrl = `https://www.zeffy.com${formPath}`;
 ---
 
-<div
-  class="zeffy-donation-embed"
-  style={`--zeffy-embed-height: ${height}; --zeffy-embed-height-mobile: ${mobileHeight};`}
->
+<div class="zeffy-donation-embed" style={`--zeffy-embed-height: ${height}; --zeffy-embed-height-mobile: ${mobileHeight};`}>
   <div data-zeffy-embed data-form-url={formPath}></div>
-  <div data-zeffy-embed-fallback style="display:none;">
+  <div data-zeffy-embed-fallback style="display: none">
     <div class="zeffy-donation-embed__frame">
-      <iframe
-        title="Donation form"
-        data-zeffy-embed-src={formUrl}
-        allow="payment"
-        allowtransparency="true"
-      >
-      </iframe>
+      <iframe title="Donation form" data-zeffy-embed-src={formUrl} allow="payment" allowtransparency="true"></iframe>
     </div>
   </div>
-  <script
-    is:inline
-    data-astro-rerun
-  >
+  <script is:inline data-astro-rerun>
     (() => {
-      const scriptSrc = "https://www.zeffy.com/embed/v2/zeffy-embed.js";
+      const scriptSrc = 'https://www.zeffy.com/embed/v2/zeffy-embed.js';
 
       const showFallback = () => {
-        document.querySelectorAll("[data-zeffy-embed-fallback]").forEach((el) => {
-          el.style.display = "block";
-          el.querySelectorAll("iframe[data-zeffy-embed-src]").forEach((frame) => {
-            frame.src = frame.getAttribute("data-zeffy-embed-src");
+        document.querySelectorAll('[data-zeffy-embed-fallback]').forEach((el) => {
+          el.style.display = 'block';
+          el.querySelectorAll('iframe[data-zeffy-embed-src]').forEach((frame) => {
+            frame.src = frame.getAttribute('data-zeffy-embed-src');
           });
         });
       };
 
       const removeFallbacks = () => {
-        document.querySelectorAll("[data-zeffy-embed-fallback]").forEach((el) => {
-          el.querySelectorAll("iframe").forEach((frame) => {
-            frame.src = "about:blank";
+        document.querySelectorAll('[data-zeffy-embed-fallback]').forEach((el) => {
+          el.querySelectorAll('iframe').forEach((frame) => {
+            frame.src = 'about:blank';
           });
           el.remove();
         });
@@ -62,28 +50,25 @@ const formUrl = `https://www.zeffy.com${formPath}`;
         return;
       }
 
-      const existingScript = document.querySelector("[data-zeffy-embed-script]");
+      const existingScript = document.querySelector('[data-zeffy-embed-script]');
       if (existingScript) {
-        existingScript.addEventListener("load", initEmbed, { once: true });
-        existingScript.addEventListener("error", showFallback, { once: true });
+        existingScript.addEventListener('load', initEmbed, { once: true });
+        existingScript.addEventListener('error', showFallback, { once: true });
         return;
       }
 
-      const script = document.createElement("script");
+      const script = document.createElement('script');
       script.src = scriptSrc;
       script.async = true;
-      script.dataset.zeffyEmbedScript = "true";
-      script.addEventListener("load", initEmbed, { once: true });
-      script.addEventListener("error", showFallback, { once: true });
+      script.dataset.zeffyEmbedScript = 'true';
+      script.addEventListener('load', initEmbed, { once: true });
+      script.addEventListener('error', showFallback, { once: true });
       document.head.append(script);
     })();
   </script>
   <p class="zeffy-donation-embed__note">
     <InformationCircleIcon aria-hidden="true" />
-    <span>
-      Zeffy’s optional tip supports Zeffy, not Friends of Ute Valley Park.
-      You can set it to $0.
-    </span>
+    <span>Zeffy’s optional tip supports Zeffy, not Friends of Ute Valley Park. You can set it to $0.</span>
   </p>
 </div>
 

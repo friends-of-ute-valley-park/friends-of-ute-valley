@@ -31,28 +31,21 @@ const { volunteerEvent } = Astro.props;
       </div>
     </dl>
 
-    {
-      volunteerEvent.meetingNotes && (
-        <div class="notes">
-          <p class="notes-label">Meeting details</p>
-          <p class="notes-copy">{volunteerEvent.meetingNotes}</p>
-        </div>
-      )
-    }
+    {volunteerEvent.meetingNotes && (
+      <div class="notes">
+        <p class="notes-label">Meeting details</p>
+        <p class="notes-copy">{volunteerEvent.meetingNotes}</p>
+      </div>
+    )}
   </div>
 
   <div class="actions">
-    {
-      volunteerEvent.registrationLink && (
-        <a href={volunteerEvent.registrationLink} class="button button--brand register">
-          Register
-        </a>
-      )
-    }
-    <a
-      href="https://coloradosprings.gov/sites/default/files/inline-images/informed_consent_and_release_form-fillable.pdf"
-      class="button button--quiet release"
-    >
+    {volunteerEvent.registrationLink && (
+      <a href={volunteerEvent.registrationLink} class="button button--brand register">
+        Register
+      </a>
+    )}
+    <a href="https://coloradosprings.gov/sites/default/files/inline-images/informed_consent_and_release_form-fillable.pdf" class="button button--quiet release">
       Consent and release form
     </a>
   </div>

@@ -1,10 +1,7 @@
 ---
-import { Picture } from "astro:assets";
+import { Picture } from 'astro:assets';
 
-const allImages = import.meta.glob<{ default: ImageMetadata }>(
-  "/src/assets/images/old-ute-valley-park-photos/old-ute-*.jpg",
-  { eager: true },
-);
+const allImages = import.meta.glob<{ default: ImageMetadata }>('/src/assets/images/old-ute-valley-park-photos/old-ute-*.jpg', { eager: true });
 
 const sorted = Object.entries(allImages)
   .map(([path, mod]) => {
@@ -22,24 +19,22 @@ const morePhotos = sorted.slice(6);
     <h3 class="heading-title">Historic park photographs.</h3>
   </div>
 
-  <div class="grid feature-grid feature-grid--two-sm feature-grid--three">
-    {
-      initialPhotos.map(({ image, num }) => (
-        <div class="item media-zoom-frame">
-          <Picture
-            src={image}
-            alt={`Historic Ute Valley Park photo ${num}`}
-            formats={["avif"]}
-            fallbackFormat="webp"
-            width={540}
-            height={540}
-            widths={[400, 540, 800]}
-            sizes="(min-width: 100rem) 540px, (min-width: 64rem) 33vw, (min-width: 40rem) 50vw, 100vw"
-            class="image media-cover media-zoom"
-          />
-        </div>
-      ))
-    }
+  <div class="feature-grid feature-grid--two-sm feature-grid--three grid">
+    {initialPhotos.map(({ image, num }) => (
+      <div class="item media-zoom-frame">
+        <Picture
+          src={image}
+          alt={`Historic Ute Valley Park photo ${num}`}
+          formats={['avif']}
+          fallbackFormat="webp"
+          width={540}
+          height={540}
+          widths={[400, 540, 800]}
+          sizes="(min-width: 100rem) 540px, (min-width: 64rem) 33vw, (min-width: 40rem) 50vw, 100vw"
+          class="image media-cover media-zoom"
+        />
+      </div>
+    ))}
   </div>
 
   <div id="view-more-btn" class="more">
@@ -49,42 +44,40 @@ const morePhotos = sorted.slice(6);
   </div>
 
   <div id="more-photos" class="extra" hidden>
-    <div class="grid feature-grid feature-grid--two-sm feature-grid--three">
-      {
-        morePhotos.map(({ image, num }) => (
-          <div class="item media-zoom-frame">
-            <Picture
-              src={image}
-              alt={`Historic Ute Valley Park photo ${num}`}
-              formats={["avif"]}
-              fallbackFormat="webp"
-              width={540}
-              height={540}
-              widths={[400, 540, 800]}
-              sizes="(min-width: 100rem) 540px, (min-width: 64rem) 33vw, (min-width: 40rem) 50vw, 100vw"
-              class="image media-cover media-zoom"
-            />
-          </div>
-        ))
-      }
+    <div class="feature-grid feature-grid--two-sm feature-grid--three grid">
+      {morePhotos.map(({ image, num }) => (
+        <div class="item media-zoom-frame">
+          <Picture
+            src={image}
+            alt={`Historic Ute Valley Park photo ${num}`}
+            formats={['avif']}
+            fallbackFormat="webp"
+            width={540}
+            height={540}
+            widths={[400, 540, 800]}
+            sizes="(min-width: 100rem) 540px, (min-width: 64rem) 33vw, (min-width: 40rem) 50vw, 100vw"
+            class="image media-cover media-zoom"
+          />
+        </div>
+      ))}
     </div>
   </div>
 </div>
 
 <script>
   function initOldPhotos() {
-    const btn = document.querySelector<HTMLButtonElement>("[data-toggle-photos]");
-    const btnWrapper = document.getElementById("view-more-btn");
-    const morePhotos = document.getElementById("more-photos");
+    const btn = document.querySelector<HTMLButtonElement>('[data-toggle-photos]');
+    const btnWrapper = document.getElementById('view-more-btn');
+    const morePhotos = document.getElementById('more-photos');
 
-    btn?.addEventListener("click", () => {
-      morePhotos?.removeAttribute("hidden");
+    btn?.addEventListener('click', () => {
+      morePhotos?.removeAttribute('hidden');
       btnWrapper?.remove();
     });
   }
 
   initOldPhotos();
-  document.addEventListener("astro:page-load", initOldPhotos);
+  document.addEventListener('astro:page-load', initOldPhotos);
 </script>
 
 <style>
