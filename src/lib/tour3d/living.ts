@@ -357,47 +357,7 @@ function meadowVolunteer(root: THREE.Group, attach: Attach): (time: number) => v
   portrait.add(new THREE.CylinderGeometry(1.14, 1.17, 0.14, 32), '#dce3df', 0, 1.06, 0);
   const head = attach(body, portrait, 0, 3.47, 0.18);
 
-  const up = new THREE.Vector3(0, 1, 0);
-  function arm(side: number) {
-    const sleeve = new Part();
-    sleeve.rod(shirt, [0, 0, 0], [0, 0.72, 0], 0.53, 0.43);
-    sleeve.oval(shirt, [0, 0, 0], [0.52, 0.3, 0.52]);
-    sleeve.rod(face, [0, 0.69, 0], [0, 1, 0], 0.31);
-    const forearm = new Part();
-    forearm.oval(face, [0, 0, 0], [0.32, 0.26, 0.32]);
-    forearm.rod(face, [0, 0, 0], [0, 0.72, 0], 0.3, 0.24);
-    forearm.rod('#804522', [0, 0.59, 0], [0, 0.72, 0], 0.37);
-    forearm.rod(glove, [0, 0.72, 0], [0, 1, 0], 0.35, 0.3);
-    const mitten = new Part();
-    mitten.oval(glove, [0, 0, 0], [0.4, 0.37, 0.39]);
-    mitten.oval('#ffca64', [-side * 0.27, 0.17, 0.19], [0.18, 0.19, 0.21]);
-    const upper = attach(root, sleeve);
-    const lower = attach(root, forearm);
-    const hand = attach(root, mitten);
-    const shoulder = new THREE.Vector3();
-    const elbow = new THREE.Vector3();
-    const delta = new THREE.Vector3();
-    function link(mesh: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3) {
-      delta.subVectors(b, a);
-      mesh.position.copy(a);
-      mesh.scale.y = delta.length();
-      mesh.quaternion.setFromUnitVectors(up, delta.normalize());
-    }
-    return (target: THREE.Vector3) => {
-      shoulder
-        .set(side * 1.28, 1.94, 0)
-        .applyQuaternion(body.quaternion)
-        .add(body.position);
-      elbow.lerpVectors(shoulder, target, 0.5);
-      // Fold the elbow farther out as the glove comes closer to the shoulder.
-      const fold = Math.sqrt(Math.max(0.12, 1.35 ** 2 - shoulder.distanceToSquared(target) / 4));
-      elbow.x += side * 0.78 * fold;
-      elbow.z -= 0.62 * fold;
-      link(upper, shoulder, elbow);
-      link(lower, elbow, target);
-      hand.position.copy(target);
-    };
-  }
+  const arm = workArms(root, attach, body, shirt, face, glove);
   const brace = arm(-1);
   const reach = arm(1);
   const knee = new THREE.Vector3(-1.11, 2.49, 1.52);
@@ -444,6 +404,187 @@ function meadowVolunteer(root: THREE.Group, attach: Attach): (time: number) => v
         }
       }
     });
+  };
+}
+
+function workArms(root: THREE.Group, attach: Attach, body: THREE.Mesh, shirt: string, face: string, glove: string) {
+  const up = new THREE.Vector3(0, 1, 0);
+  function arm(side: number) {
+    const sleeve = new Part();
+    sleeve.rod(shirt, [0, 0, 0], [0, 0.72, 0], 0.53, 0.43);
+    sleeve.oval(shirt, [0, 0, 0], [0.52, 0.3, 0.52]);
+    sleeve.rod(face, [0, 0.69, 0], [0, 1, 0], 0.31);
+    const forearm = new Part();
+    forearm.oval(face, [0, 0, 0], [0.32, 0.26, 0.32]);
+    forearm.rod(face, [0, 0, 0], [0, 0.72, 0], 0.3, 0.24);
+    forearm.rod('#804522', [0, 0.59, 0], [0, 0.72, 0], 0.37);
+    forearm.rod(glove, [0, 0.72, 0], [0, 1, 0], 0.35, 0.3);
+    const mitten = new Part();
+    mitten.oval(glove, [0, 0, 0], [0.4, 0.37, 0.39]);
+    mitten.oval('#ffca64', [-side * 0.27, 0.17, 0.19], [0.18, 0.19, 0.21]);
+    const upper = attach(root, sleeve);
+    const lower = attach(root, forearm);
+    const hand = attach(root, mitten);
+    const shoulder = new THREE.Vector3();
+    const elbow = new THREE.Vector3();
+    const delta = new THREE.Vector3();
+    function link(mesh: THREE.Mesh, a: THREE.Vector3, b: THREE.Vector3) {
+      delta.subVectors(b, a);
+      mesh.position.copy(a);
+      mesh.scale.y = delta.length();
+      mesh.quaternion.setFromUnitVectors(up, delta.normalize());
+    }
+    return (target: THREE.Vector3) => {
+      shoulder
+        .set(side * 1.28, 1.94, 0)
+        .applyQuaternion(body.quaternion)
+        .add(body.position);
+      elbow.lerpVectors(shoulder, target, 0.5);
+      // Fold the elbow farther out as the glove comes closer to the shoulder.
+      const fold = Math.sqrt(Math.max(0.12, 1.35 ** 2 - shoulder.distanceToSquared(target) / 4));
+      elbow.x += side * 0.78 * fold;
+      elbow.z -= 0.62 * fold;
+      link(upper, shoulder, elbow);
+      link(lower, elbow, target);
+      hand.position.copy(target);
+    };
+  }
+  return arm;
+}
+
+type CrewJob = 'pick-mattock' | 'rake' | 'seed';
+
+function trailWorker(root: THREE.Group, attach: Attach, job: CrewJob, i: number, ground: number): (time: number) => void {
+  const shirt = ['#e86229', '#098989', '#e6a721', '#366aba', '#b72f38'][i];
+  const face = skin[i];
+  const hair = ['#543726', '#2e2020', '#97532d', '#c7b7a6', '#302623'][i];
+  const boots = new Part();
+  boots.oval(ink, [0, 2.95, 0], [1.07, 0.58, 0.84]);
+  for (const side of [-1, 1]) {
+    const knee: XYZ = [side * 0.78, 1.67, 0.43 + side * 0.35];
+    boots.rod(ink, [side * 0.52, 3, 0], knee, 0.54, 0.44);
+    boots.oval(ink, knee, [0.45, 0.45, 0.45]);
+    boots.rod(ink, knee, [side * 0.92, 0.41, side * 0.43], 0.44, 0.34);
+    boots.oval('#704121', [side * 0.92, 0.43, side * 0.43 + 0.17], [0.48, 0.5, 0.76]);
+    boots.oval('#2c2521', [side * 0.92, 0.16, side * 0.43 + 0.17], [0.5, 0.17, 0.78]);
+  }
+  attach(root, boots);
+  const torso = new Part();
+  torso.add(new THREE.CylinderGeometry(1.29, 1.01, 2.12, 16).scale(1, 1, 0.79), shirt, 0, 1, 0);
+  torso.oval(shirt, [0, 1.94, 0], [1.41, 0.49, 1]);
+  torso.rod(face, [0, 2.08, 0], [0, 2.9, 0], 0.54);
+  const body = attach(root, torso, 0, 2.95, 0);
+  const head = new Part();
+  head.oval(face, [0, 0, 0], [1.03, 1.14, 0.99]);
+  head.oval(hair, [0, 0.28, -0.42], [1.08, 1.04, 0.81]);
+  if (i % 2) head.oval(hair, [0, -0.06, -1.23], [0.5, 0.85, 0.53], -0.44);
+  head.oval(shirt, [0, 0.82, -0.02], [1.18, 0.65, 1.19]);
+  head.oval(shirt, [0, 0.63, 0.94], [1.09, 0.115, 0.86]);
+  // A continuous curved shield with a narrow brow and side protection.
+  const arc = 1.36;
+  const brow = new THREE.TorusGeometry(1.105, 0.05, 6, 28, arc * 2).rotateZ(-Math.PI / 2 - arc).rotateX(-Math.PI / 2);
+  head.add(brow, '#30404a', 0, 0.32, 0.025);
+  for (const side of [-1, 1]) {
+    head.rod('#30404a', [side * 1.07, 0.32, 0.25], [side * 1.02, 0.17, -0.56], 0.064);
+    head.oval(ink, [side * 0.4, 0.06, 0.91], [0.092, 0.13, 0.08]);
+  }
+  head.oval(face, [0, -0.18, 1], [0.16, 0.16, 0.17]);
+  head.add(new THREE.TorusGeometry(0.39, 0.05, 6, 16, 2).rotateZ(-2.57).scale(1, 0.58, 1), '#592d20', 0, -0.25, 0.9);
+  const look = attach(body, head, 0, 3.27, 0.19);
+  const shield = new THREE.Mesh(
+    new THREE.CylinderGeometry(1.105, 1.07, 0.51, 28, 1, true, -arc, 2 * arc),
+    new THREE.MeshBasicMaterial({ color: '#a6e5f4', transparent: true, opacity: 0.29, depthWrite: false }),
+  );
+  shield.position.set(0, 0.055, 0.025);
+  look.add(shield);
+  const arm = workArms(root, attach, body, shirt, face, '#e7ad4a');
+  const left = arm(-1);
+  const right = arm(1);
+  const grip = new THREE.Vector3();
+
+  if (job === 'seed') {
+    const pail = new Part();
+    const white = '#fffefa';
+    pail.add(new THREE.CylinderGeometry(0.98, 0.81, 1.95, 28, 1, true), white, 0, -0.97, 0);
+    pail.add(new THREE.CylinderGeometry(0.82, 0.94, 0.35, 28, 1, true).rotateX(Math.PI), '#ced7da', 0, -0.17, 0);
+    pail.add(new THREE.CylinderGeometry(0.93, 0.81, 1.64, 28), '#d5aa53', 0, -1.12, 0);
+    for (const y of [0, -0.19, -0.34]) pail.add(new THREE.TorusGeometry(0.97, 0.065, 6, 24).rotateX(Math.PI / 2), white, 0, y, 0);
+    pail.add(new THREE.TorusGeometry(1.01, 0.05, 6, 24, Math.PI).rotateY(Math.PI / 2), ink, 0, -0.36, 0);
+    const bucket = attach(root, pail, -1.57, 3.02, 1.63);
+    const seeds = new THREE.InstancedMesh(new THREE.OctahedronGeometry(1), new THREE.MeshBasicMaterial({ color: '#ffe38f' }), 36);
+    seeds.frustumCulled = false;
+    root.add(seeds);
+    const matrix = new THREE.Matrix4();
+    return (time) => {
+      const t = (time % 3.6) / 3.6;
+      const cast = THREE.MathUtils.smoothstep(t, 0.24, 0.47);
+      const reset = THREE.MathUtils.smoothstep(t, 0.7, 0.98);
+      const sweep = cast - reset;
+      body.rotation.set(0.34 - sweep * 0.22, -0.38 + sweep * 0.75, 0, 'YXZ');
+      look.rotation.x = 0.16;
+      left(grip.copy(bucket.position).setY(3.67));
+      right(grip.set(-1.14 + 3.41 * sweep, 2.94 + 1.3 * sweep + 0.81 * Math.sin(sweep * Math.PI), 1.69 + 1.02 * sweep));
+      seeds.count = 0;
+      for (let j = 0; j < 36; j++) {
+        const release = 0.346 + j * 0.0027;
+        const u = (t - release) / (0.38 + 0.05 * Math.sin(5 * j));
+        if (u < 0 || u > 1) continue;
+        const start = THREE.MathUtils.smoothstep(release, 0.24, 0.47);
+        const y = 2.94 + 1.3 * start + 0.81 * Math.sin(start * Math.PI);
+        const x = -1.14 + 3.41 * start + u * (j / 9 - 2.55);
+        const z = 1.69 + 1.02 * start + u * (1.5 + 1.63 * (0.5 + 0.5 * Math.sin(j * 17)));
+        const arc = 2.7 + 2.1 * Math.cos(19 * j);
+        matrix.makeScale(0.058, 0.083, 0.058).setPosition(x, y + arc * u - (y + arc - ground) * u * u, z);
+        seeds.setMatrixAt(seeds.count++, matrix);
+      }
+      seeds.instanceMatrix.needsUpdate = true;
+    };
+  }
+
+  // The tool's origin is the socket. Both gloves follow points on the same rigid handle.
+  const rake = job === 'rake';
+  const tool = new Part();
+  const steel = '#495660';
+  tool.rod('#dca05b', [0, 0, 0], [0, rake ? 6.6 : 5.1, 0], 0.13);
+  tool.rod(steel, [0, 0, 0], [0, 0.55, 0], 0.205, 0.17);
+  if (rake) {
+    tool.rod(steel, [-1.58, 0, 0], [1.58, 0, 0], 0.115);
+    for (let j = -5; j <= 5; j++) tool.rod(steel, [j * 0.3, 0, 0], [j * 0.3, -0.16, -0.58], 0.063, 0.041);
+    for (const side of [-1, 1]) tool.rod(steel, [0, 0.86, 0], [side * 1.08, 0, 0], 0.067);
+  } else {
+    tool.rod(steel, [0, 0, 0], [0, -0.26, 1.43], 0.24, 0.025);
+    tool.rod(steel, [0, 0, 0], [0, -0.09, -0.68], 0.24, 0.17);
+    tool.add(new THREE.CylinderGeometry(0.49, 0.18, 0.68, 4).scale(1, 1, 0.28).rotateX(-1.92), steel, 0, -0.19, -0.96);
+  }
+  const handle = attach(root, tool);
+  handle.rotation.set(0, -0.43, 0, 'YXZ');
+  return (time) => {
+    const t = (time / (rake ? 2.6 : 3.1) + i * 0.37) % 1;
+    if (rake) {
+      const pull = THREE.MathUtils.smoothstep(t, 0, 0.56) - THREE.MathUtils.smoothstep(t, 0.61, 1);
+      const lift = Math.sin((Math.max(0, t - 0.56) * Math.PI) / 0.44);
+      body.rotation.x = 0.57 - 0.29 * pull;
+      handle.rotation.x = -0.81 + 0.33 * pull;
+      handle.position.set(-0.55, ground + 0.52 + 0.6 * lift, 5.07 - 1.52 * pull);
+    } else {
+      const swing = THREE.MathUtils.smoothstep(t, 0.14, 0.64) - THREE.MathUtils.smoothstep(t, 0.7, 0.94);
+      body.rotation.x = 0.61 - 0.54 * swing;
+      handle.rotation.x = -0.7 - 1.51 * swing;
+      handle.position.set(-0.5, ground + 1.04 + 5.7 * swing, 4.69 + 1.03 * Math.sin(swing * Math.PI));
+    }
+    look.rotation.x = 0.25 - body.rotation.x * 0.64;
+    left(
+      grip
+        .set(0, rake ? 3.41 : 2.84, 0)
+        .applyQuaternion(handle.quaternion)
+        .add(handle.position),
+    );
+    right(
+      grip
+        .set(0, rake ? 4.88 : 4.28, 0)
+        .applyQuaternion(handle.quaternion)
+        .add(handle.position),
+    );
   };
 }
 
@@ -1142,6 +1283,40 @@ export function buildLivingWorld(sampler: TerrainSampler, trails: LivingTrailInp
   pailShade.position.set(3.15, 0.08, 0.48);
   pailShade.scale.set(0.43, 1, 0.23);
   worker.add(pailShade);
+
+  // Field-side shoulder of High Arches. Each pair breaks and rakes the soil
+  // toward the seeder, with the trail center left open for passing visitors.
+  const crew: [CrewJob, number, number, number][] = [
+    ['pick-mattock', -751, -665, -1.01],
+    ['rake', -749, -654, -1.18],
+    ['seed', -747, -643, -1.34],
+    ['rake', -745, -631, -1.52],
+    ['pick-mattock', -741, -620, -1.65],
+  ];
+  crew.forEach(([job, x, z, yaw], i) => {
+    const y = sampler.getHeight(x, z);
+    const root = actor('High Arches ' + job, (t) => {
+      root.position.set(x, y, z);
+      animate(t);
+    });
+    root.rotation.y = yaw;
+    const ground = sampler.getHeight(x + 4 * Math.sin(yaw), z + 4 * Math.cos(yaw)) - y;
+    const animate = trailWorker(root, attach, job, i, ground);
+    // Small clods and exposed soil along the disturbed trail edge.
+    const soil = new Part();
+    for (let j = 0; j < 13; j++) {
+      const dx = ((j % 5) - 2) * 0.86 + 0.24 * Math.sin(j);
+      const dz = 3.85 + 0.79 * Math.cos(4 * j);
+      const h = sampler.getHeight(x + dx * Math.cos(yaw) + dz * Math.sin(yaw), z - dx * Math.sin(yaw) + dz * Math.cos(yaw)) - y;
+      soil.add(new THREE.IcosahedronGeometry(1).scale(1.4, 0.1, 0.88).rotateY(j), j % 2 ? '#b68a53' : '#bf935f', dx, h, dz);
+      if (job === 'pick-mattock') soil.add(new THREE.OctahedronGeometry(1).scale(0.18 + (j % 3) * 0.14, 0.16, 0.28).rotateY(j), '#99693d', dx, h + 0.08, dz);
+    }
+    attach(root, soil);
+    const shade = new THREE.Mesh(shadowDisc, shadowMaterial);
+    shade.scale.set(0.78, 1, 0.33);
+    shade.position.y = 0.11;
+    root.add(shade);
+  });
 
   function updateBuild(progress: number): void {
     for (const a of actors) {
