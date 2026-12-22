@@ -19,28 +19,28 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@astrojs/mdx": "^7.0.8",
-    "@astrojs/sitemap": "^3.7.7",
+    "@astrojs/mdx": "^8.2.0",
+    "@astrojs/sitemap": "^3.7.8",
     "@fontsource-variable/playfair-display": "^5.3.1",
-    "@vueuse/core": "^14.4.0",
-    "astro": "^7.5.0",
-    "dotenv": "^17.4.2",
-    "maplibre-gl": "^6.22.0",
-    "three": "^0.187.0",
-    "typescript": "^7.0.2"
+    "@vueuse/core": "^15.1.0",
+    "astro": "^7.5.2",
+    "dotenv": "^18.0.10",
+    "maplibre-gl": "^6.23.0",
+    "three": "^0.188.0",
+    "typescript": "^7.1.2"
   },
   "devDependencies": {
     "@astrojs/vue": "^7.1.7",
-    "@iconify/json": "^2.2.568",
-    "@oxlint/plugins": "1.80.0",
+    "@iconify/json": "^2.2.572",
+    "@oxlint/plugins": "1.98.0",
     "@resvg/resvg-js": "^2.6.2",
-    "@types/three": "^0.187.0",
-    "oxfmt": "^0.63.0",
-    "oxlint": "^1.97.0",
-    "oxlint-tsgolint": "^7.0.2009",
+    "@types/three": "^0.188.0",
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
+    "oxlint-tsgolint": "^7.1.2000",
     "sharp": "^0.35.6",
-    "unplugin-icons": "^23.0.1",
-    "vue": "^3.5.47"
+    "unplugin-icons": "^24.0.1",
+    "vue": "^3.5.48"
   },
-  "packageManager": "pnpm@12.29.0"
+  "packageManager": "pnpm@12.30.1"
 }

@@ -41,7 +41,7 @@ export const isReasonTagMember = (node: ESTree.MemberExpression): boolean =>
   ((!node.object.computed && node.object.property.type === 'Identifier' && node.object.property.name === 'reason') ||
     (node.object.computed && isStringLiteral(node.object.property) && node.object.property.value === 'reason'));
 
-export const propertyName = (property: ESTree.ObjectProperty): string | undefined => {
+export const propertyName = (property: ESTree.ObjectProperty | ESTree.ObjectMethodProperty): string | undefined => {
   if (!property.computed && property.key.type === 'Identifier') {
     return property.key.name;
   }

@@ -4,7 +4,7 @@
   "bracketSameLine": true,
   "printWidth": 200,
   "singleQuote": true,
-  "experimentalTailwindcss": {
+  "sortTailwindcss": {
     "stylesheet": "./src/styles/global.css"
   },
   "ignorePatterns": []
