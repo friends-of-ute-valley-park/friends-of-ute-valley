@@ -27,6 +27,11 @@ export interface MarkerInfo {
   z: number;
 }
 
+export interface TrailsBuildOptions {
+  deferBadges?: boolean;
+  initialCamera?: THREE.PerspectiveCamera;
+}
+
 export interface TrailsHandle extends WorldLayerHandle {
   group: THREE.Group;
   setColorMode(mode: 'scenic' | 'difficulty'): void;
@@ -36,6 +41,8 @@ export interface TrailsHandle extends WorldLayerHandle {
   pickTrail(screenX: number, screenY: number, viewportW: number, viewportH: number, camera: THREE.PerspectiveCamera, maxDistPx?: number): MarkerInfo | null;
   setSelectedMarkerId(id: string | null): void;
   syncCamera(camera: THREE.Camera): void;
+  hydrateNextBadges(maxCount: number): boolean;
+  hydrateAllBadges(): void;
 }
 
 export interface ArchPlacement {
@@ -117,10 +124,12 @@ export class SurfaceBatch {
   positions: number[] = [];
   colors: number[] = [];
   indices: number[] = [];
+  lifts: number[] = [];
 
   vertex(sampler: TerrainSampler, x: number, z: number, lift: number, color: THREE.Color): void {
     this.positions.push(x, sampler.getHeight(x, z) + lift, z);
     this.colors.push(color.r, color.g, color.b);
+    this.lifts.push(lift);
   }
 
   strip(sampler: TerrainSampler, path: THREE.Vector3[], width: number, lift: number, hex: number): void {
@@ -265,47 +274,64 @@ export class SurfaceBatch {
     }
   }
 
-  geometry(): THREE.BufferGeometry {
+  geometry(skipNormals = false): THREE.BufferGeometry {
     const geometry = new THREE.BufferGeometry();
     geometry.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
     geometry.setIndex(this.indices);
-    geometry.computeVertexNormals();
+    if (!skipNormals) geometry.computeVertexNormals();
     return geometry;
   }
 }
 
 // Fast ridge-crease clearance pass preserving each vertex's stratified base lift above terrain
-export function alignSurfaces(meshes: THREE.Mesh[], sampler: TerrainSampler): void {
-  for (const mesh of meshes) {
+export function alignSurfaces(meshes: THREE.Mesh[], sampler: TerrainSampler, liftsPerMesh?: ReadonlyArray<ArrayLike<number>>): void {
+  for (let m = 0; m < meshes.length; m++) {
+    const mesh = meshes[m];
     const attr = mesh.geometry.getAttribute('position');
     const indexAttr = mesh.geometry.index;
     if (!indexAttr) continue;
+    // SAFETY: SurfaceBatch always stores positions in a Float32BufferAttribute.
+    const pos = attr.array as Float32Array;
     const indices = indexAttr.array;
-    const vertBaseLift = new Float32Array(attr.count);
-    for (let i = 0; i < attr.count; i++) {
-      vertBaseLift[i] = Math.max(0.22, attr.getY(i) - sampler.getHeight(attr.getX(i), attr.getZ(i)));
+    const vertCount = attr.count;
+    const knownLifts = liftsPerMesh?.[m];
+    const vertBaseLift = new Float32Array(vertCount);
+    if (knownLifts && knownLifts.length >= vertCount) {
+      for (let i = 0; i < vertCount; i++) {
+        const liftVal = knownLifts[i];
+        vertBaseLift[i] = liftVal > 0.22 ? liftVal : 0.22;
+      }
+    } else {
+      for (let i = 0; i < vertCount; i++) {
+        const o = i * 3;
+        const diff = pos[o + 1] - sampler.getHeight(pos[o], pos[o + 2]);
+        vertBaseLift[i] = diff > 0.22 ? diff : 0.22;
+      }
     }
-    const extraLift = new Float32Array(attr.count);
+    const extraLift = new Float32Array(vertCount);
     for (let i = 0; i < indices.length; i += 3) {
       const i0 = indices[i];
       const i1 = indices[i + 1];
       const i2 = indices[i + 2];
-      const cx = (attr.getX(i0) + attr.getX(i1) + attr.getX(i2)) / 3;
-      const cy = (attr.getY(i0) + attr.getY(i1) + attr.getY(i2)) / 3;
-      const cz = (attr.getZ(i0) + attr.getZ(i1) + attr.getZ(i2)) / 3;
+      const o0 = i0 * 3;
+      const o1 = i1 * 3;
+      const o2 = i2 * 3;
+      const cx = (pos[o0] + pos[o1] + pos[o2]) / 3;
+      const cy = (pos[o0 + 1] + pos[o1 + 1] + pos[o2 + 1]) / 3;
+      const cz = (pos[o0 + 2] + pos[o1 + 2] + pos[o2 + 2]) / 3;
       const targetClearance = (vertBaseLift[i0] + vertBaseLift[i1] + vertBaseLift[i2]) / 3;
       const lift = sampler.getHeight(cx, cz) + targetClearance - cy;
       if (lift <= 0) continue;
-      const clamped = Math.min(lift, 1.8);
+      const clamped = lift < 1.8 ? lift : 1.8;
       if (clamped > extraLift[i0]) extraLift[i0] = clamped;
       if (clamped > extraLift[i1]) extraLift[i1] = clamped;
       if (clamped > extraLift[i2]) extraLift[i2] = clamped;
     }
     let changed = false;
-    for (let i = 0; i < attr.count; i++) {
+    for (let i = 0; i < vertCount; i++) {
       if (extraLift[i] > 0) {
-        attr.setY(i, attr.getY(i) + extraLift[i]);
+        pos[i * 3 + 1] += extraLift[i];
         changed = true;
       }
     }
@@ -313,6 +339,8 @@ export function alignSurfaces(meshes: THREE.Mesh[], sampler: TerrainSampler): vo
       attr.needsUpdate = true;
       mesh.geometry.computeVertexNormals();
       mesh.geometry.computeBoundingSphere();
+    } else if (!mesh.geometry.getAttribute('normal')) {
+      mesh.geometry.computeVertexNormals();
     }
   }
 }
@@ -1088,7 +1116,9 @@ function addDashedBoundary(batch: SurfaceBatch, outline: WorldPoint2D[], sampler
   }
 }
 
-export function buildTrails(trailsData: TrailFeatureCollection, trailheads: TrailheadInfo[], sampler: TerrainSampler, roads: OsmRoad[] = []): TrailsHandle {
+export function buildTrails(trailsData: TrailFeatureCollection, trailheads: TrailheadInfo[], sampler: TerrainSampler, roads: OsmRoad[] = [], options?: TrailsBuildOptions): TrailsHandle {
+  const deferBadges = options?.deferBadges ?? false;
+  const initialCamera = options?.initialCamera;
   const group = new THREE.Group();
   const casing = new SurfaceBatch();
   const inner = new SurfaceBatch();
@@ -1340,7 +1370,10 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
             drop = Math.max(drop, (innerLift - tuckEndLift) * f);
           }
         }
-        if (drop > 0) inner.positions[vi * 3 + 1] -= drop;
+        if (drop > 0) {
+          inner.positions[vi * 3 + 1] -= drop;
+          inner.lifts[vi] -= drop;
+        }
       }
     }
     if (points.length >= 2) {
@@ -1404,13 +1437,17 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
       emissive: order === 2 ? 0x1e4a38 : 0,
       emissiveIntensity: order === 2 ? 0.28 : 0,
     });
-    const mesh = new THREE.Mesh(batches[order].geometry(), mat);
+    const mesh = new THREE.Mesh(batches[order].geometry(true), mat);
     mesh.renderOrder = order + 1;
     group.add(mesh);
     ribbons.push(mesh);
   }
 
-  alignSurfaces(ribbons, sampler);
+  alignSurfaces(
+    ribbons,
+    sampler,
+    batches.map((b) => b.lifts),
+  );
   const colors = ribbons[1].geometry.getAttribute('color');
   let blend = -1;
   let target = 0;
@@ -1443,6 +1480,19 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     startAt: number;
   }
 
+  interface PendingBadge {
+    sprite: THREE.Sprite;
+    kind: 'trailhead' | 'mini';
+    title: string;
+    badgeLabel: string;
+    accentHex: string;
+    isLandmark: boolean;
+    x: number;
+    y: number;
+    z: number;
+  }
+
+  const pendingBadges: PendingBadge[] = [];
   const markers: FloatingMarker[] = [];
   const interactiveSprites: THREE.Sprite[] = [];
 
@@ -1512,15 +1562,27 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
       z: th.z,
     };
 
-    const texture = createTrailheadBadgeTexture(th.name);
     const sprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
-        map: texture,
+        map: deferBadges ? null : createTrailheadBadgeTexture(th.name),
         transparent: true,
         depthTest: true,
         depthWrite: false,
       }),
     );
+    if (deferBadges) {
+      pendingBadges.push({
+        sprite,
+        kind: 'trailhead',
+        title: th.name,
+        badgeLabel: '',
+        accentHex: '',
+        isLandmark: false,
+        x: th.x,
+        y: groundY + 26,
+        z: th.z,
+      });
+    }
     // Anchor sprite at its bottom pointer tip so it connects pixel-perfectly to the stem from every camera angle!
     sprite.center.set(0.5, 0.04);
     sprite.scale.set(112, 122, 1);
@@ -1619,15 +1681,27 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     const groundY = sampler.getHeight(info.x, info.z);
     anchor.position.set(info.x, groundY, info.z);
 
-    const texture = createMiniTrailBadgeTexture(info.title, badgeLabel, accentHex, isLandmark);
     const sprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
-        map: texture,
+        map: deferBadges ? null : createMiniTrailBadgeTexture(info.title, badgeLabel, accentHex, isLandmark),
         transparent: true,
         depthTest: true,
         depthWrite: false,
       }),
     );
+    if (deferBadges) {
+      pendingBadges.push({
+        sprite,
+        kind: 'mini',
+        title: info.title,
+        badgeLabel,
+        accentHex,
+        isLandmark,
+        x: info.x,
+        y: groundY + (isLandmark ? 22 : 16),
+        z: info.z,
+      });
+    }
     const baseW = isLandmark ? 78 : 70;
     const baseH = isLandmark ? 53 : 48;
     const baseY = isLandmark ? 22 : 16;
@@ -1711,11 +1785,11 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
       opacity: 1,
       depthWrite: false,
     });
-    const haloMesh = new THREE.Mesh(haloBatch.geometry(), haloMat);
-    const coreMesh = new THREE.Mesh(coreBatch.geometry(), coreMat);
+    const haloMesh = new THREE.Mesh(haloBatch.geometry(true), haloMat);
+    const coreMesh = new THREE.Mesh(coreBatch.geometry(true), coreMat);
     haloMesh.renderOrder = 3;
     coreMesh.renderOrder = 4;
-    alignSurfaces([haloMesh, coreMesh], sampler);
+    alignSurfaces([haloMesh, coreMesh], sampler, [haloBatch.lifts, coreBatch.lifts]);
     hlGroup.add(haloMesh, coreMesh);
     group.add(hlGroup);
     const built = { group: hlGroup, haloMat, coreMat };
@@ -1839,6 +1913,39 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     true,
   );
 
+  if (deferBadges && initialCamera && pendingBadges.length > 1) {
+    initialCamera.updateMatrixWorld();
+    const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(initialCamera.projectionMatrix, initialCamera.matrixWorldInverse));
+    const sphere = new THREE.Sphere(new THREE.Vector3(), 60);
+    const visibleBadges: PendingBadge[] = [];
+    const offscreenBadges: PendingBadge[] = [];
+    for (const badge of pendingBadges) {
+      sphere.center.set(badge.x, badge.y, badge.z);
+      if (frustum.intersectsSphere(sphere)) visibleBadges.push(badge);
+      else offscreenBadges.push(badge);
+    }
+    pendingBadges.length = 0;
+    for (const b of visibleBadges) pendingBadges.push(b);
+    for (const b of offscreenBadges) pendingBadges.push(b);
+  }
+
+  let badgeCursor = 0;
+  function hydrateNextBadges(maxCount: number): boolean {
+    const limit = Math.min(pendingBadges.length, badgeCursor + Math.max(1, maxCount));
+    while (badgeCursor < limit) {
+      const item = pendingBadges[badgeCursor++];
+      const tex = item.kind === 'trailhead' ? createTrailheadBadgeTexture(item.title) : createMiniTrailBadgeTexture(item.title, item.badgeLabel, item.accentHex, item.isLandmark);
+      item.sprite.material.map = tex;
+      item.sprite.material.needsUpdate = true;
+    }
+    return badgeCursor >= pendingBadges.length;
+  }
+
+  function hydrateAllBadges(): void {
+    if (badgeCursor >= pendingBadges.length) return;
+    hydrateNextBadges(pendingBadges.length - badgeCursor);
+  }
+
   let selectedMarkerId: string | null = null;
   const markerWorldPos = new THREE.Vector3();
 
@@ -1856,6 +1963,9 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
   const dropScratch: DropState = { visible: false, yOffset: 0, scale: 0.001, landed: false };
 
   function updateBuild(p: number): void {
+    if (p >= 0.52 && badgeCursor < pendingBadges.length) {
+      hydrateAllBadges();
+    }
     const fade = THREE.MathUtils.smoothstep(p, 0.24, 0.64);
     for (let i = 0; i < ribbons.length; i++) {
       const mesh = ribbons[i];
@@ -1950,5 +2060,7 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
     setSelectedMarkerId(id) {
       selectedMarkerId = id;
     },
+    hydrateNextBadges,
+    hydrateAllBadges,
   };
 }

@@ -3,9 +3,12 @@ import { decodeElevationOnly, decodePackedWorld, decodeWorldRest } from './binar
 import { createElevationSampler, createTerrainSampler } from './projection';
 import { buildTerrain } from './terrain';
 import type { CurrentTrailDisplay, LocateButtonState } from './hud';
-import type { LocateFix } from './locate';
+import type { LandmarksHandle } from './landmarks';
+import type { LivingHandle } from './living';
+import type { FakeLocationSource, LocateController, LocateFix } from './locate';
+import type { PropsHandle } from './props';
 import type { CameraMode, CameraSnapshot } from './tourRig';
-import type { MarkerInfo } from './trails';
+import type { MarkerInfo, TrailPath3D, TrailsHandle } from './trails';
 import type { ElevationData, PackedWorldData, TrailFeatureCollection, TrailheadInfo, WorldLayerHandle } from './types';
 import type { UserMarkerHandle } from './userMarker';
 
@@ -14,6 +17,7 @@ export interface TourBenchMetrics {
   decodeMs: number;
   terrainMs: number;
   firstFrameMs: number;
+  revealStartMs: number;
   trailsMs: number;
   landmarksMs: number;
   propsMs: number;
@@ -147,16 +151,18 @@ function dismissWireframePoster(): void {
   window.setTimeout(() => poster.remove(), 260);
 }
 
-function probeSoftwareRenderer(): boolean {
-  const probe = document.createElement('canvas');
-  probe.width = 1;
-  probe.height = 1;
-  const gl = probe.getContext('webgl2', { antialias: false, failIfMajorPerformanceCaveat: false }) ?? probe.getContext('webgl', { antialias: false });
-  if (!gl) return false;
+interface AcquiredWebGL {
+  gl: WebGL2RenderingContext | null;
+  isSoftwareGpu: boolean;
+}
+
+function acquireWebGLContext(canvas: HTMLCanvasElement): AcquiredWebGL {
+  const gl = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance', failIfMajorPerformanceCaveat: true });
+  if (!gl) return { gl: null, isSoftwareGpu: true };
   const ext = gl.getExtension('WEBGL_debug_renderer_info');
   const name = ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) ?? '') : '';
-  gl.getExtension('WEBGL_lose_context')?.loseContext();
-  return /SwiftShader|llvmpipe|Software|Microsoft Basic Render|Apple Software/i.test(name);
+  const software = /SwiftShader|llvmpipe|Software|Microsoft Basic Render|Apple Software/i.test(name);
+  return { gl, isSoftwareGpu: software };
 }
 
 function isAppleTouchDevice(): boolean {
@@ -171,6 +177,10 @@ function readMarkerInfo(obj: THREE.Object3D): MarkerInfo | null {
     return candidate as MarkerInfo;
   }
   return null;
+}
+
+function addMs(prev: number, startMs: number): number {
+  return Math.round((prev + (performance.now() - startMs)) * 10) / 10;
 }
 
 interface SkyDomeHandle {
@@ -238,6 +248,11 @@ function createSkyDome(): SkyDomeHandle {
   };
 }
 
+type TrailsMod = typeof import('./trails');
+type LandmarksMod = typeof import('./landmarks');
+type PropsMod = typeof import('./props');
+type LivingMod = typeof import('./living');
+
 export async function bootTour3D(): Promise<void> {
   const tBootStart = performance.now();
   const bench: TourBenchMetrics = {
@@ -245,6 +260,7 @@ export async function bootTour3D(): Promise<void> {
     decodeMs: 0,
     terrainMs: 0,
     firstFrameMs: 0,
+    revealStartMs: 0,
     trailsMs: 0,
     landmarksMs: 0,
     propsMs: 0,
@@ -290,12 +306,47 @@ export async function bootTour3D(): Promise<void> {
   }
   const elevSampler = createElevationSampler(stagedWorld.kind === 'split' ? stagedWorld.elevation : stagedWorld.world.elevation);
 
-  // Kick off the single deferred world chunk in parallel with terrain build and rest-data fetch.
-  const worldModulesPromise = import('./worldModules');
+  // Kick off stage-split dynamic imports in parallel with Frame 1 terrain build and rest-data fetch.
+  const tourRigModPromise = import('./tourRig');
+  const hudModPromise = import('./hud');
+  let trailsData: TrailFeatureCollection | null = null;
+  let trailsMod: TrailsMod | null = null;
+  let landmarksMod: LandmarksMod | null = null;
+  let propsMod: PropsMod | null = null;
+  let livingMod: LivingMod | null = null;
 
-  const isSoftwareGpu = probeSoftwareRenderer();
+  trailsDataPromise
+    .then((data) => {
+      trailsData = data;
+    })
+    .catch((err) => console.error('Failed to load trails GeoJSON:', err));
+  import('./trails')
+    .then((mod) => {
+      trailsMod = mod;
+    })
+    .catch((err) => console.error('Failed to load trails module:', err));
+  import('./landmarks')
+    .then((mod) => {
+      landmarksMod = mod;
+    })
+    .catch((err) => console.error('Failed to load landmarks module:', err));
+  import('./props')
+    .then((mod) => {
+      propsMod = mod;
+    })
+    .catch((err) => console.error('Failed to load props module:', err));
+  import('./living')
+    .then((mod) => {
+      livingMod = mod;
+    })
+    .catch((err) => console.error('Failed to load living module:', err));
+
+  // Single-context WebGL2 initialization (avoids creating and destroying a throwaway probe context).
+  const { gl: acquiredGl, isSoftwareGpu } = acquireWebGLContext(canvas);
   const lowCoreDevice = navigator.hardwareConcurrency <= 4;
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: !isSoftwareGpu, powerPreference: 'high-performance' });
+  const renderer = acquiredGl
+    ? new THREE.WebGLRenderer({ canvas, context: acquiredGl, antialias: !isSoftwareGpu, powerPreference: 'high-performance' })
+    : new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
   let qualityTier: QualityTier = isSoftwareGpu ? 'low-res' : 'full';
   if (isSoftwareGpu) {
     document.documentElement.classList.add('tour-low-gpu');
@@ -308,7 +359,6 @@ export async function bootTour3D(): Promise<void> {
   renderer.shadowMap.enabled = !isSoftwareGpu;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
-  if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
 
   const scene = new THREE.Scene();
   const paperBg = new THREE.Color('#faf9f5');
@@ -390,65 +440,33 @@ export async function bootTour3D(): Promise<void> {
   renderer.render(scene, camera);
   dismissWireframePoster();
   bench.firstFrameMs = Math.round((performance.now() - tBootStart) * 10) / 10;
-  if (statusEl) statusEl.textContent = 'Building trails…';
+  if (statusEl) statusEl.textContent = 'Shaping valley…';
 
   // Yield a frame so the crisp wireframe terrain + Pikes Peak vista paints immediately!
   await nextFrame();
 
+  // Wait ONLY for world-rest + camera rig + HUD so reveal and input start immediately!
   const fullWorldPromise: Promise<PackedWorldData> =
     stagedWorld.kind === 'split'
       ? stagedWorld.rest.then((buf) => {
           const t0 = performance.now();
           const decoded = decodeWorldRest(stagedWorld.elevation, buf);
-          bench.decodeMs = Math.round((bench.decodeMs + (performance.now() - t0)) * 10) / 10;
+          bench.decodeMs = addMs(bench.decodeMs, t0);
           return decoded;
         })
       : Promise.resolve(stagedWorld.world);
-  const [trailsData, worldMods, world] = await Promise.all([trailsDataPromise, worldModulesPromise, fullWorldPromise]);
-  const { createTourRig, buildTrails, buildLandmarks, buildProps, buildLivingWorld, createHud, createTrailMatcher } = worldMods;
+  const [world, { createTourRig }, { createHud }] = await Promise.all([fullWorldPromise, tourRigModPromise, hudModPromise]);
 
-  const tDecodeRest0 = performance.now();
+  const tInner0 = performance.now();
   const sampler = createTerrainSampler(world.elevation, world.landcover, world.osm);
-  terrain.hydrateColors(sampler);
-  bench.decodeMs = Math.round((bench.decodeMs + (performance.now() - tDecodeRest0)) * 10) / 10;
+  terrain.hydrateInnerColors(sampler);
+  bench.decodeMs = addMs(bench.decodeMs, tInner0);
 
   const surfaceSampler = {
     ...sampler,
     getHeight: (x: number, z: number) => terrain.getSurfaceHeight(x, z),
   };
   const tourRig = createTourRig(camera, canvas, surfaceSampler);
-  await nextFrame();
-
-  // Stage 2: Build trails & markers
-  const tTrails0 = performance.now();
-  const trails = buildTrails(trailsData, trailheads, surfaceSampler, world.osm.roads);
-  scene.add(trails.group);
-  const trailPaths = trails.getTrailPaths3D();
-  bench.trailsMs = Math.round((performance.now() - tTrails0) * 10) / 10;
-  await nextFrame();
-
-  // Stage 3: Build landmarks, campuses, roads, parking, and 7,200+ houses
-  const tLandmarks0 = performance.now();
-  const landmarks = buildLandmarks(world.osm, trailheads, surfaceSampler, trailPaths, isSoftwareGpu);
-  scene.add(landmarks.group);
-  bench.landmarksMs = Math.round((performance.now() - tLandmarks0) * 10) / 10;
-  await nextFrame();
-
-  // Stage 4: Build satellite-matched pines, scrub oak, boulders, parked cars & living world
-  const tProps0 = performance.now();
-  const props = buildProps(surfaceSampler, trailPaths, landmarks.parkingSpots, landmarks.avoidBoxes, world.osm.roads, world.osm.buildings, isSoftwareGpu);
-  terrain.shadeGround(props.propObstacles);
-  scene.add(props.group);
-  bench.propsMs = Math.round((performance.now() - tProps0) * 10) / 10;
-  await nextFrame();
-
-  const tLiving0 = performance.now();
-  const living = buildLivingWorld(surfaceSampler, trailPaths, landmarks.roadPaths, props.propObstacles);
-  scene.add(living.group);
-  bench.livingMs = Math.round((performance.now() - tLiving0) * 10) / 10;
-
-  bench.totalBootMs = Math.round((performance.now() - tBootStart) * 10) / 10;
-  bench.bootComplete = true;
 
   const BUILD_DURATION_SEC = 3.1;
   let buildProgress = 0;
@@ -456,13 +474,140 @@ export async function bootTour3D(): Promise<void> {
   let wireframeOnly = false;
   let trailColorMode: 'scenic' | 'difficulty' = 'scenic';
 
-  const allLayers: WorldLayerHandle[] = [terrain, trails, landmarks, props, living];
+  let outerTerrainReady = false;
+  let trailsHandle: TrailsHandle | null = null;
+  let trailPaths: TrailPath3D[] = [];
+  let interactiveSprites: THREE.Sprite[] = [];
+  let allTrailInfos: MarkerInfo[] = [];
+  let landmarksHandle: LandmarksHandle | null = null;
+  let propsHandle: PropsHandle | null = null;
+  let propsSecondaryReady = false;
+  let housesHydrated = false;
+  let badgesDone = false;
+  let livingHandle: LivingHandle | null = null;
+  let livingWildlifeReady = false;
+
+  function applyToLayer(layer: WorldLayerHandle): void {
+    layer.setWireframeOnly?.(wireframeOnly);
+    layer.updateBuild(buildProgress);
+  }
+
+  function forEachLayer(fn: (layer: WorldLayerHandle) => void): void {
+    fn(terrain);
+    if (trailsHandle) fn(trailsHandle);
+    if (landmarksHandle) fn(landmarksHandle);
+    if (propsHandle) fn(propsHandle);
+    if (livingHandle) fn(livingHandle);
+  }
+
+  // Incremental visible-first scheduler: runs at most ONE lightweight build step per frame during the reveal.
+  function runNextBootStep(): boolean {
+    if (!outerTerrainReady) {
+      const t0 = performance.now();
+      terrain.hydrateOuterColors(sampler);
+      bench.decodeMs = addMs(bench.decodeMs, t0);
+      outerTerrainReady = true;
+      return true;
+    }
+    if (!trailsHandle && trailsData && trailsMod) {
+      const t0 = performance.now();
+      trailsHandle = trailsMod.buildTrails(trailsData, trailheads, surfaceSampler, world.osm.roads, {
+        deferBadges: true,
+        initialCamera: camera,
+      });
+      scene.add(trailsHandle.group);
+      trailsHandle.setColorMode(trailColorMode);
+      applyToLayer(trailsHandle);
+      trailPaths = trailsHandle.getTrailPaths3D();
+      interactiveSprites = trailsHandle.getInteractiveSprites();
+      allTrailInfos = trailsHandle.getTrailInfos();
+      bench.trailsMs = addMs(bench.trailsMs, t0);
+      return true;
+    }
+    if (!landmarksHandle && trailsHandle && landmarksMod) {
+      const t0 = performance.now();
+      landmarksHandle = landmarksMod.buildLandmarks(world.osm, trailheads, surfaceSampler, trailPaths, isSoftwareGpu, {
+        deferHouses: true,
+        initialCamera: camera,
+      });
+      scene.add(landmarksHandle.group);
+      applyToLayer(landmarksHandle);
+      bench.landmarksMs = addMs(bench.landmarksMs, t0);
+      return true;
+    }
+    if (!propsHandle && landmarksHandle && propsMod) {
+      const t0 = performance.now();
+      propsHandle = propsMod.buildProps(surfaceSampler, trailPaths, landmarksHandle.parkingSpots, landmarksHandle.avoidBoxes, world.osm.roads, world.osm.buildings, isSoftwareGpu, {
+        deferSecondary: true,
+      });
+      scene.add(propsHandle.group);
+      applyToLayer(propsHandle);
+      bench.propsMs = addMs(bench.propsMs, t0);
+      return true;
+    }
+    if (landmarksHandle && !housesHydrated) {
+      const t0 = performance.now();
+      landmarksHandle.hydrateHouses();
+      housesHydrated = true;
+      bench.landmarksMs = addMs(bench.landmarksMs, t0);
+      return true;
+    }
+    if (propsHandle && !propsSecondaryReady) {
+      const t0 = performance.now();
+      propsHandle.hydrateSecondaryProps();
+      terrain.shadeGround(propsHandle.propObstacles);
+      propsSecondaryReady = true;
+      bench.propsMs = addMs(bench.propsMs, t0);
+      return true;
+    }
+    if (trailsHandle && !badgesDone) {
+      const t0 = performance.now();
+      badgesDone = trailsHandle.hydrateNextBadges(4);
+      bench.trailsMs = addMs(bench.trailsMs, t0);
+      return true;
+    }
+    if (propsHandle && landmarksHandle && !livingHandle && livingMod) {
+      const t0 = performance.now();
+      livingHandle = livingMod.buildLivingWorld(surfaceSampler, trailPaths, landmarksHandle.roadPaths, propsHandle.propObstacles, {
+        deferWildlife: true,
+      });
+      scene.add(livingHandle.group);
+      applyToLayer(livingHandle);
+      bench.livingMs = addMs(bench.livingMs, t0);
+      return true;
+    }
+    if (livingHandle && !livingWildlifeReady) {
+      const t0 = performance.now();
+      livingHandle.hydrateWildlife();
+      livingWildlifeReady = true;
+      bench.livingMs = addMs(bench.livingMs, t0);
+      bench.totalBootMs = Math.round((performance.now() - tBootStart) * 10) / 10;
+      bench.bootComplete = true;
+      return true;
+    }
+    return false;
+  }
+
+  function maxAllowedProgress(): number {
+    if (!outerTerrainReady) return 0.18;
+    if (!trailsHandle || !landmarksHandle) return 0.21;
+    if (!propsHandle) return 0.25;
+    if (!housesHydrated || !propsSecondaryReady) return 0.39;
+    if (!badgesDone) return 0.53;
+    if (!livingHandle || !livingWildlifeReady) return 0.59;
+    return 1;
+  }
+
+  function flushPendingBootSync(): void {
+    while (runNextBootStep()) {
+      // Drain every stage whose async dependencies have already resolved.
+    }
+    landmarksHandle?.flushAllHouses();
+  }
 
   function applyWireframeMode(active: boolean): void {
     wireframeOnly = active;
-    for (const layer of allLayers) {
-      layer.setWireframeOnly?.(active);
-    }
+    forEachLayer((layer) => layer.setWireframeOnly?.(active));
     if (active) {
       sky.setBlend(0);
       fog.color.copy(paperBg);
@@ -472,20 +617,19 @@ export async function bootTour3D(): Promise<void> {
       sky.setBlend(skyBlend);
       fog.color.copy(paperBg).lerp(sunnyFogColor, skyBlend);
       fog.density = 0.000008 + skyBlend * 0.00002;
-      for (const layer of allLayers) {
-        layer.updateBuild(buildProgress);
-      }
+      forEachLayer((layer) => layer.updateBuild(buildProgress));
     }
   }
 
   function replayBuild(): void {
+    flushPendingBootSync();
     wireframeOnly = false;
     buildProgress = 0;
     finalShadowBaked = false;
-    for (const layer of allLayers) {
+    forEachLayer((layer) => {
       layer.setWireframeOnly?.(false);
       layer.updateBuild(0);
-    }
+    });
     tourRig.setProgress(0, false);
     tourRig.setPlaying(true);
   }
@@ -493,8 +637,7 @@ export async function bootTour3D(): Promise<void> {
   let selectedMarkerId: string | null = null;
   let pausedByMarker = false;
 
-  // Find Me: device location → hiker + pin on the map (lazy-created on first use). Position never leaves the browser.
-  const { ACCURACY_OUTLINE_M, PARK_BUFFER_M, browserLocationSource, createLocateController, isWithinParkArea, parseFakeGps } = worldMods;
+  // Find Me: GPS controller, trail matcher & hiker marker are lazy-loaded only on first use (or ?fakeGps).
   let userMarkerSlot: UserMarkerSlot = { status: 'unloaded' };
   let lastFix: LocateFix | null = null;
   function ensureUserMarker(): void {
@@ -512,11 +655,13 @@ export async function bootTour3D(): Promise<void> {
         userMarkerSlot = { status: 'unloaded' };
       });
   }
+
   const parkPolygons = world.osm.parkPolygons.filter((poly) => poly.length >= 4);
-  const fakeGps = parseFakeGps(new URLSearchParams(window.location.search).get('fakeGps'));
-  if (fakeGps) ensureUserMarker();
-  const realGps = 'geolocation' in navigator && window.isSecureContext ? browserLocationSource(navigator.geolocation) : null;
-  const trailMatcher = createTrailMatcher(trailPaths);
+  const fakeGpsParam = new URLSearchParams(window.location.search).get('fakeGps');
+  let fakeGpsSource: FakeLocationSource | null = null;
+  let pendingFakePush: Array<[number, number, number | undefined]> = [];
+  let locator: LocateController | null = null;
+  let locatorPromise: Promise<LocateController> | null = null;
   let currentTrailKey = '';
   // Only touch the readout when it changes, so its live region announces each new trail once.
   function showCurrentTrail(display: CurrentTrailDisplay | null): void {
@@ -527,46 +672,81 @@ export async function bootTour3D(): Promise<void> {
   }
   let locateButtonState: LocateButtonState = 'idle';
 
-  const locator = createLocateController({
-    source: fakeGps ?? realGps,
-    toWorld: (lat, lon) => sampler.latLonToWorld(lat, lon),
-    isSupportedArea: (x, z, extraM = 0) => isWithinParkArea(x, z, parkPolygons, PARK_BUFFER_M + extraM),
-    deniedMessage: isAppleTouchDevice()
-      ? 'Location access is blocked. Turn on Settings › Privacy & Security › Location Services and allow your browser (Safari Websites for Safari), then tap Find me again.'
-      : 'Location access is blocked for this site. Allow it from the site settings next to the address bar, then tap Find me again.',
-    onStatus: (status) => {
-      if (status === 'idle') {
-        lastFix = null;
-        trailMatcher.reset();
-        showCurrentTrail(null);
-        if (userMarkerSlot.status === 'ready') userMarkerSlot.handle.hide();
-        tourRig.clearFollowTarget();
-      }
-    },
-    onFix: (fix) => {
-      const first = lastFix === null;
-      lastFix = fix;
-      ensureUserMarker();
-      if (userMarkerSlot.status === 'ready') userMarkerSlot.handle.setFix(fix);
-      if (fix.accuracy > ACCURACY_OUTLINE_M) {
-        showCurrentTrail({ kind: 'approximate' });
-      } else {
-        const trail = trailMatcher.match(fix.x, fix.z, fix.accuracy);
-        showCurrentTrail(trail ? { kind: 'on', name: trail.name, difficulty: trail.difficulty } : { kind: 'off' });
-      }
-      if (first) {
-        pausedByMarker = false;
-        tourRig.flyToPoint(fix.x, fix.z);
-        requestAnimationFrame(syncCameraFov);
-      }
-    },
-    onNotice: (notice) => hud.showLocateNotice(notice?.message ?? null, notice?.sticky ?? false),
-  });
+  function ensureLocator(): Promise<LocateController> {
+    if (locator) return Promise.resolve(locator);
+    if (locatorPromise) return locatorPromise;
+    locatorPromise = Promise.all([import('./locate'), import('./currentTrail')])
+      .then(([locateMod, currentTrailMod]) => {
+        const { ACCURACY_OUTLINE_M, PARK_BUFFER_M, browserLocationSource, createLocateController, isWithinParkArea, parseFakeGps } = locateMod;
+        const parsedFake = parseFakeGps(fakeGpsParam);
+        if (parsedFake) {
+          fakeGpsSource = parsedFake;
+          for (const [lat, lon, acc] of pendingFakePush) parsedFake.push(lat, lon, acc);
+          pendingFakePush = [];
+        }
+        const realGps = 'geolocation' in navigator && window.isSecureContext ? browserLocationSource(navigator.geolocation) : null;
+        const trailMatcher = currentTrailMod.createTrailMatcher(trailPaths);
+        const ctrl = createLocateController({
+          source: parsedFake ?? realGps,
+          toWorld: (lat, lon) => sampler.latLonToWorld(lat, lon),
+          isSupportedArea: (x, z, extraM = 0) => isWithinParkArea(x, z, parkPolygons, PARK_BUFFER_M + extraM),
+          deniedMessage: isAppleTouchDevice()
+            ? 'Location access is blocked. Turn on Settings › Privacy & Security › Location Services and allow your browser (Safari Websites for Safari), then tap Find me again.'
+            : 'Location access is blocked for this site. Allow it from the site settings next to the address bar, then tap Find me again.',
+          onStatus: (status) => {
+            if (status === 'idle') {
+              lastFix = null;
+              trailMatcher.reset();
+              showCurrentTrail(null);
+              if (userMarkerSlot.status === 'ready') userMarkerSlot.handle.hide();
+              tourRig.clearFollowTarget();
+            }
+          },
+          onFix: (fix) => {
+            const first = lastFix === null;
+            lastFix = fix;
+            ensureUserMarker();
+            if (userMarkerSlot.status === 'ready') userMarkerSlot.handle.setFix(fix);
+            if (fix.accuracy > ACCURACY_OUTLINE_M) {
+              showCurrentTrail({ kind: 'approximate' });
+            } else {
+              const trail = trailMatcher.match(fix.x, fix.z, fix.accuracy);
+              showCurrentTrail(trail ? { kind: 'on', name: trail.name, difficulty: trail.difficulty } : { kind: 'off' });
+            }
+            if (first) {
+              pausedByMarker = false;
+              tourRig.flyToPoint(fix.x, fix.z);
+              requestAnimationFrame(syncCameraFov);
+            }
+          },
+          onNotice: (notice) => hud.showLocateNotice(notice?.message ?? null, notice?.sticky ?? false),
+        });
+        locator = ctrl;
+        return ctrl;
+      })
+      .catch((err) => {
+        console.error('Failed to load locate modules:', err);
+        locatorPromise = null;
+        throw err;
+      });
+    return locatorPromise;
+  }
 
   function onLocatePressed(): void {
+    landmarksHandle?.flushAllHouses();
+    ensureUserMarker();
+    if (!locator) {
+      ensureLocator()
+        .then((ctrl) => {
+          if (ctrl.getStatus() === 'idle') ctrl.start();
+        })
+        .catch(() => {
+          // Error already logged in ensureLocator.
+        });
+      return;
+    }
     const status = locator.getStatus();
     if (status === 'idle') {
-      ensureUserMarker();
       locator.start();
     } else if (status === 'locating' || tourRig.isFollowing()) {
       locator.stop();
@@ -576,15 +756,21 @@ export async function bootTour3D(): Promise<void> {
     }
   }
 
+  if (fakeGpsParam) {
+    ensureUserMarker();
+    void ensureLocator();
+  }
+
   // Browsers throttle or drop location watches in background tabs; restart cleanly on return.
   document.addEventListener('visibilitychange', () => {
+    if (!locator) return;
     if (document.hidden) locator.suspend();
     else locator.resume();
   });
 
   function dismissMarkerSelection(): void {
     selectedMarkerId = null;
-    trails.setSelectedMarkerId(null);
+    trailsHandle?.setSelectedMarkerId(null);
     hud.showMarkerInfo(null);
     if (pausedByMarker && tourRig.getMode() === 'tour') {
       tourRig.setPlaying(true);
@@ -594,6 +780,7 @@ export async function bootTour3D(): Promise<void> {
 
   const hud = createHud(tourRig.stops, {
     onSetCameraMode: (mode) => {
+      landmarksHandle?.flushAllHouses();
       pausedByMarker = false;
       const next = tourRig.setMode(mode);
       requestAnimationFrame(syncCameraFov);
@@ -605,11 +792,17 @@ export async function bootTour3D(): Promise<void> {
     },
     onToggleTrailColorMode: () => {
       trailColorMode = trailColorMode === 'scenic' ? 'difficulty' : 'scenic';
-      trails.setColorMode(trailColorMode);
+      trailsHandle?.setColorMode(trailColorMode);
       return trailColorMode;
     },
-    onScrubProgress: (t) => tourRig.setProgress(t),
-    onJumpStop: (stopId) => tourRig.jumpToStop(stopId),
+    onScrubProgress: (t) => {
+      landmarksHandle?.flushAllHouses();
+      tourRig.setProgress(t);
+    },
+    onJumpStop: (stopId) => {
+      landmarksHandle?.flushAllHouses();
+      tourRig.jumpToStop(stopId);
+    },
     onZoomIn: () => tourRig.adjustZoom(-0.16),
     onZoomOut: () => tourRig.adjustZoom(0.16),
     onResetNorth: () => tourRig.resetNorth(),
@@ -620,8 +813,6 @@ export async function bootTour3D(): Promise<void> {
 
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
-  const interactiveSprites = trails.getInteractiveSprites();
-  const allTrailInfos = trails.getTrailInfos();
   const activePointers = new Set<number>();
   let hadMultiTouch = false;
   let downX = 0;
@@ -636,7 +827,7 @@ export async function bootTour3D(): Promise<void> {
   }
 
   function hitTestTarget(clientX: number, clientY: number, pointerType: string): MarkerInfo | null {
-    if (buildProgress < 0.85 || wireframeOnly) return null;
+    if (!trailsHandle || buildProgress < 0.85 || wireframeOnly) return null;
     const rect = canvasRect;
     if (rect.width <= 0 || rect.height <= 0) return null;
     const localX = clientX - rect.left;
@@ -650,7 +841,7 @@ export async function bootTour3D(): Promise<void> {
       if (marker) return marker;
     }
     const maxDistPx = pointerType === 'touch' ? 20 : 12;
-    return trails.pickTrail(localX, localY, rect.width, rect.height, camera, maxDistPx);
+    return trailsHandle.pickTrail(localX, localY, rect.width, rect.height, camera, maxDistPx);
   }
 
   canvas.addEventListener('pointerdown', (e) => {
@@ -689,7 +880,7 @@ export async function bootTour3D(): Promise<void> {
           tourRig.setPlaying(false);
         }
         selectedMarkerId = hit.id;
-        trails.setSelectedMarkerId(hit.id);
+        trailsHandle?.setSelectedMarkerId(hit.id);
         hud.showMarkerInfo(hit);
       }
     } else if (selectedMarkerId !== null) {
@@ -720,28 +911,39 @@ export async function bootTour3D(): Promise<void> {
   window.__uteDemo = {
     replayBuild,
     setBuildProgress: (p: number) => {
+      flushPendingBootSync();
       buildProgress = Math.max(0, Math.min(1, p));
       finalShadowBaked = false;
-      for (const layer of allLayers) layer.updateBuild(buildProgress);
+      forEachLayer((layer) => layer.updateBuild(buildProgress));
       if (renderer.shadowMap.enabled) renderer.shadowMap.needsUpdate = true;
     },
     setWireframe: (on: boolean) => applyWireframeMode(on),
     setMode: (mode: CameraMode) => {
+      landmarksHandle?.flushAllHouses();
       const next = tourRig.setMode(mode);
       requestAnimationFrame(syncCameraFov);
       return next;
     },
-    jumpToStop: (id: string) => tourRig.jumpToStop(id),
-    setProgress: (t: number) => tourRig.setProgress(t, true),
-    setFreeView: (tx: number, tz: number, dx: number, dy: number, dz: number) => tourRig.setFreeView(tx, tz, dx, dy, dz),
+    jumpToStop: (id: string) => {
+      landmarksHandle?.flushAllHouses();
+      tourRig.jumpToStop(id);
+    },
+    setProgress: (t: number) => {
+      landmarksHandle?.flushAllHouses();
+      tourRig.setProgress(t, true);
+    },
+    setFreeView: (tx: number, tz: number, dx: number, dy: number, dz: number) => {
+      landmarksHandle?.flushAllHouses();
+      tourRig.setFreeView(tx, tz, dx, dy, dz);
+    },
     adjustZoom: (d: number) => tourRig.adjustZoom(d),
     setPlaying: (p: boolean) => tourRig.setPlaying(p),
     setTrailColorMode: (m: 'scenic' | 'difficulty') => {
       trailColorMode = m;
-      trails.setColorMode(m);
+      trailsHandle?.setColorMode(m);
     },
     selectTrailByName: (name: string | null) => {
-      if (!name) {
+      if (!name || !trailsHandle) {
         dismissMarkerSelection();
         return null;
       }
@@ -759,7 +961,7 @@ export async function bootTour3D(): Promise<void> {
       }
       if (!found) return null;
       selectedMarkerId = found.id;
-      trails.setSelectedMarkerId(found.id);
+      trailsHandle.setSelectedMarkerId(found.id);
       hud.showMarkerInfo(found);
       return found.id;
     },
@@ -777,7 +979,12 @@ export async function bootTour3D(): Promise<void> {
     },
     findMe: () => onLocatePressed(),
     getLocateState: () => locateButtonState,
-    pushFakeLocation: fakeGps ? (lat, lon, accuracy) => fakeGps.push(lat, lon, accuracy) : undefined,
+    pushFakeLocation: fakeGpsParam
+      ? (lat, lon, accuracy) => {
+          if (fakeGpsSource) fakeGpsSource.push(lat, lon, accuracy);
+          else pendingFakePush.push([lat, lon, accuracy]);
+        }
+      : undefined,
   };
 
   function applyQualityTier(next: QualityTier): void {
@@ -802,6 +1009,8 @@ export async function bootTour3D(): Promise<void> {
     canvasRect = canvas.getBoundingClientRect();
   });
 
+  bench.revealStartMs = Math.round((performance.now() - tBootStart) * 10) / 10;
+
   let prevTime = performance.now();
   let elapsed = 0;
   let frameWindowStart = prevTime;
@@ -818,6 +1027,11 @@ export async function bootTour3D(): Promise<void> {
     const dt = Math.min(0.05, rawDtMs / 1000);
     elapsed += dt;
 
+    // Run at most one lightweight boot hydration step per frame while the reveal is already playing.
+    if (!bench.bootComplete) {
+      runNextBootStep();
+    }
+
     bench.frames++;
     frameWindowCount++;
     if (now - frameWindowStart >= 1000) {
@@ -829,7 +1043,7 @@ export async function bootTour3D(): Promise<void> {
     }
 
     // Adaptive quality step-down for sustained slow frames (never degrades 60fps GPUs).
-    if (bench.frames > 15 && rawDtMs < 250 && qualityTier !== 'low-res') {
+    if (bench.bootComplete && bench.frames > 15 && rawDtMs < 250 && qualityTier !== 'low-res') {
       emaFrameMs = emaFrameMs * 0.9 + rawDtMs * 0.1;
       const step = QUALITY_STEP_DOWN[qualityTier];
       if (emaFrameMs > step.thresholdMs) {
@@ -844,20 +1058,23 @@ export async function bootTour3D(): Promise<void> {
       }
     }
 
+    if (landmarksHandle && (tourRig.getMode() === 'free' || tourRig.getProgress() > 0.001)) {
+      landmarksHandle.flushAllHouses();
+    }
+
     if (!wireframeOnly && buildProgress < 1) {
-      buildProgress = Math.min(1, buildProgress + dt / BUILD_DURATION_SEC);
+      const ceiling = maxAllowedProgress();
+      buildProgress = Math.min(ceiling, buildProgress + dt / BUILD_DURATION_SEC);
       const skyBlend = Math.max(0, Math.min(1, (buildProgress - 0.08) / 0.42));
       sky.setBlend(skyBlend);
       fog.color.copy(paperBg).lerp(sunnyFogColor, skyBlend);
       fog.density = 0.000008 + skyBlend * 0.00002;
 
-      for (const layer of allLayers) {
-        layer.updateBuild(buildProgress);
-      }
+      forEachLayer((layer) => layer.updateBuild(buildProgress));
 
       if (renderer.shadowMap.enabled && buildProgress >= 0.42) {
         shadowFrameCounter++;
-        if (shadowFrameCounter >= 6) {
+        if (shadowFrameCounter >= 10) {
           shadowFrameCounter = 0;
           renderer.shadowMap.needsUpdate = true;
         }
@@ -869,11 +1086,10 @@ export async function bootTour3D(): Promise<void> {
 
     const tourReady = !wireframeOnly && buildProgress >= 0.96;
     tourRig.update(dt, tourReady);
-    trails.syncCamera(camera);
+    trailsHandle?.syncCamera(camera);
 
-    for (const layer of allLayers) {
-      layer.updateLive?.(dt, elapsed, wireframeOnly ? 0 : buildProgress);
-    }
+    const activeProgress = wireframeOnly ? 0 : buildProgress;
+    forEachLayer((layer) => layer.updateLive?.(dt, elapsed, activeProgress));
 
     if (userMarkerSlot.status === 'ready') {
       const marker = userMarkerSlot.handle;
@@ -883,7 +1099,7 @@ export async function bootTour3D(): Promise<void> {
         tourRig.setFollowTarget(p.x, p.z);
       }
     }
-    const locateStatus = locator.getStatus();
+    const locateStatus = locator ? locator.getStatus() : 'idle';
     const nextLocateState: LocateButtonState = locateStatus === 'idle' ? 'idle' : locateStatus === 'locating' ? 'locating' : tourRig.isFollowing() ? 'following' : 'tracking';
     if (nextLocateState !== locateButtonState) {
       locateButtonState = nextLocateState;

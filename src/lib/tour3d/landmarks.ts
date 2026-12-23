@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computeDropStateInto, createRng, DropPhase, pointInPolygon } from './projection';
 import { alignSurfaces, drape, resolveUteArchPlacement, SurfaceBatch } from './trails';
 import type { DropState, OsmFeaturesData, TerrainSampler, TrailheadInfo, WorldLayerHandle, WorldPoint2D as Point } from './types';
@@ -13,11 +13,18 @@ export interface ParkingSpot {
   isBus?: boolean;
 }
 
+export interface LandmarksBuildOptions {
+  deferHouses?: boolean;
+  initialCamera?: THREE.PerspectiveCamera;
+}
+
 export interface LandmarksHandle extends WorldLayerHandle {
   group: THREE.Group;
   parkingSpots: ParkingSpot[];
   roadPaths: THREE.Vector3[][];
   avoidBoxes: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
+  hydrateHouses(): boolean;
+  flushAllHouses(): void;
 }
 
 function frame(x: number, z: number, angle: number): (u: number, v: number) => Point {
@@ -136,7 +143,16 @@ function buildStreets(osm: OsmFeaturesData, sampler: TerrainSampler, surface: Su
   return roadPaths;
 }
 
-export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[], sampler: TerrainSampler, trailPaths: Array<{ points: THREE.Vector3[] }> = [], lowPower = false): LandmarksHandle {
+export function buildLandmarks(
+  osm: OsmFeaturesData,
+  _trailheads: TrailheadInfo[],
+  sampler: TerrainSampler,
+  trailPaths: Array<{ points: THREE.Vector3[] }> = [],
+  lowPower = false,
+  options?: LandmarksBuildOptions,
+): LandmarksHandle {
+  const deferHouses = options?.deferHouses ?? false;
+  const initialCamera = options?.initialCamera;
   const group = new THREE.Group();
   const surface = new SurfaceBatch();
   const roadPaths = buildStreets(osm, sampler, surface);
@@ -147,9 +163,9 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
   function pad(points: Point[], hex: number, lift: number): void {
     const color = new THREE.Color(hex);
     // Weld coincident vertices within each pad so alignSurfaces lifts shared edges uniformly (eliminating diagonal hairline cracks!)
-    const welded = new Map<string, number>();
+    const welded = new Map<number, number>();
     function getWeldedIndex(x: number, z: number): number {
-      const key = `${Math.round(x * 50)},${Math.round(z * 50)}`;
+      const key = (Math.round(x * 50) + 524288) * 1048576 + (Math.round(z * 50) + 524288);
       const existing = welded.get(key);
       if (existing !== undefined) return existing;
       const idx = surface.positions.length / 3;
@@ -1011,12 +1027,132 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     }
     return m;
   }
+
+  interface PendingBlock {
+    color: number;
+    w: number;
+    h: number;
+    d: number;
+    x: number;
+    y: number;
+    z: number;
+  }
+  const pendingBlocks = new Map<THREE.Group, PendingBlock[]>();
+  const mergedBlockMat: LandmarkMaterial = lowPower
+    ? new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })
+    : new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.78 });
+
   function block(parent: THREE.Group, color: number, w: number, h: number, d: number, x: number, y: number, z: number): void {
-    const mesh = new THREE.Mesh(cube, getMat(color));
-    mesh.scale.set(w, h, d);
-    mesh.position.set(x, y, z);
-    mesh.castShadow = mesh.receiveShadow = true;
-    parent.add(mesh);
+    let queue = pendingBlocks.get(parent);
+    if (!queue) {
+      queue = [];
+      pendingBlocks.set(parent, queue);
+    }
+    queue.push({ color, w, h, d, x, y, z });
+  }
+
+  function flushPendingBlocks(): void {
+    const colTmp = new THREE.Color();
+    for (const [parent, queue] of pendingBlocks) {
+      if (queue.length === 0) continue;
+      const vertCount = queue.length * 24;
+      const idxCount = queue.length * 36;
+      const pos = new Float32Array(vertCount * 3);
+      const norm = new Float32Array(vertCount * 3);
+      const col = new Float32Array(vertCount * 3);
+      const idx = vertCount <= 65535 ? new Uint16Array(idxCount) : new Uint32Array(idxCount);
+
+      let vBase = 0;
+      let iBase = 0;
+      for (let b = 0; b < queue.length; b++) {
+        const item = queue[b];
+        const hx = item.w * 0.5;
+        const hy = item.h * 0.5;
+        const hz = item.d * 0.5;
+        const x = item.x;
+        const y = item.y;
+        const z = item.z;
+        colTmp.setHex(item.color);
+        const r = colTmp.r;
+        const g = colTmp.g;
+        const bl = colTmp.b;
+
+        const pushVert = (vx: number, vy: number, vz: number, nx: number, ny: number, nz: number): void => {
+          const o = vBase * 3;
+          pos[o] = vx;
+          pos[o + 1] = vy;
+          pos[o + 2] = vz;
+          norm[o] = nx;
+          norm[o + 1] = ny;
+          norm[o + 2] = nz;
+          col[o] = r;
+          col[o + 1] = g;
+          col[o + 2] = bl;
+          vBase++;
+        };
+        const pushQuad = (base: number): void => {
+          idx[iBase++] = base;
+          idx[iBase++] = base + 2;
+          idx[iBase++] = base + 1;
+          idx[iBase++] = base + 2;
+          idx[iBase++] = base + 3;
+          idx[iBase++] = base + 1;
+        };
+
+        // +X
+        let f = vBase;
+        pushVert(x + hx, y + hy, z + hz, 1, 0, 0);
+        pushVert(x + hx, y + hy, z - hz, 1, 0, 0);
+        pushVert(x + hx, y - hy, z + hz, 1, 0, 0);
+        pushVert(x + hx, y - hy, z - hz, 1, 0, 0);
+        pushQuad(f);
+        // -X
+        f = vBase;
+        pushVert(x - hx, y + hy, z - hz, -1, 0, 0);
+        pushVert(x - hx, y + hy, z + hz, -1, 0, 0);
+        pushVert(x - hx, y - hy, z - hz, -1, 0, 0);
+        pushVert(x - hx, y - hy, z + hz, -1, 0, 0);
+        pushQuad(f);
+        // +Y
+        f = vBase;
+        pushVert(x - hx, y + hy, z - hz, 0, 1, 0);
+        pushVert(x + hx, y + hy, z - hz, 0, 1, 0);
+        pushVert(x - hx, y + hy, z + hz, 0, 1, 0);
+        pushVert(x + hx, y + hy, z + hz, 0, 1, 0);
+        pushQuad(f);
+        // -Y
+        f = vBase;
+        pushVert(x - hx, y - hy, z + hz, 0, -1, 0);
+        pushVert(x + hx, y - hy, z + hz, 0, -1, 0);
+        pushVert(x - hx, y - hy, z - hz, 0, -1, 0);
+        pushVert(x + hx, y - hy, z - hz, 0, -1, 0);
+        pushQuad(f);
+        // +Z
+        f = vBase;
+        pushVert(x - hx, y + hy, z + hz, 0, 0, 1);
+        pushVert(x + hx, y + hy, z + hz, 0, 0, 1);
+        pushVert(x - hx, y - hy, z + hz, 0, 0, 1);
+        pushVert(x + hx, y - hy, z + hz, 0, 0, 1);
+        pushQuad(f);
+        // -Z
+        f = vBase;
+        pushVert(x + hx, y + hy, z - hz, 0, 0, -1);
+        pushVert(x - hx, y + hy, z - hz, 0, 0, -1);
+        pushVert(x + hx, y - hy, z - hz, 0, 0, -1);
+        pushVert(x - hx, y - hy, z - hz, 0, 0, -1);
+        pushQuad(f);
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+      geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+      geo.setIndex(new THREE.BufferAttribute(idx, 1));
+      const mesh = new THREE.Mesh(geo, mergedBlockMat);
+      mesh.castShadow = mesh.receiveShadow = true;
+      parent.add(mesh);
+    }
+    pendingBlocks.clear();
   }
 
   // Level Athletic Plateaus (Football Field / Track + Tennis Courts with sloped grassy embankments)
@@ -1449,6 +1585,9 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     lichenHex?: number;
   }
 
+  const archParts: THREE.BufferGeometry[] = [];
+  const archEuler = new THREE.Euler();
+  const archMat4 = new THREE.Matrix4();
   const archColTmp = new THREE.Color();
   const archBaseCol = new THREE.Color();
   const archTopCol = new THREE.Color();
@@ -1561,13 +1700,12 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
       }
     }
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-
-    const mesh = new THREE.Mesh(toCreasedNormals(geo, Math.PI / 4), archMat);
-    mesh.position.set(opts.x, opts.y, opts.z);
-    mesh.rotation.set(opts.rotX ?? 0, opts.rotY ?? 0, opts.rotZ ?? 0);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    archGroup.add(mesh);
+    geo.deleteAttribute('uv');
+    const creased = toCreasedNormals(geo, Math.PI / 4);
+    archEuler.set(opts.rotX ?? 0, opts.rotY ?? 0, opts.rotZ ?? 0);
+    archMat4.makeRotationFromEuler(archEuler).setPosition(opts.x, opts.y, opts.z);
+    creased.applyMatrix4(archMat4);
+    archParts.push(creased);
   }
 
   function addGroundedSandstone(opts: Omit<SandstoneOpts, 'y' | 'ry'> & { topY: number; minHeight?: number; sink?: number }): void {
@@ -1985,6 +2123,14 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     baseHex: 0xcfc1a8,
   });
 
+  if (archParts.length > 0) {
+    const mergedArch = mergeGeometries(archParts, false);
+    const archMesh = new THREE.Mesh(mergedArch, archMat);
+    archMesh.castShadow = true;
+    archMesh.receiveShadow = true;
+    archGroup.add(archMesh);
+  }
+
   // Sanborn, South White Campus, Entegris & Rockrimmon Shopping Center
   avoidBoxes.push({ minX: -120, maxX: 112, minZ: -492, maxZ: -318 });
   const sanbornBaseY = footprintMaxY(4, -408, 146, 106, 0.51);
@@ -2130,7 +2276,7 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     block(pvSwings, 0x2a2f36, 0.9, 0.16, 0.5, sx, 1.1, 0);
   }
 
-  // Real satellite-matched broadleaf deciduous shade trees around Piñon Valley Park perimeter, courts, & playground
+  // Real satellite-matched broadleaf deciduous shade trees around Piñon Valley Park perimeter, courts, & playground (3 instanced meshes instead of 100 individual meshes)
   const pvShadeTrees: Array<[number, number, number]> = [
     [-1044, 542, 1.15],
     [-1053, 552, 1.0],
@@ -2158,30 +2304,73 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     [-1010, 490, 1.0],
     [-1004, 514, 0.96],
   ];
-  const shadeTrunkGeo = new THREE.CylinderGeometry(0.45, 0.68, 5.2, 6);
-  const shadeCrownGeo = new THREE.IcosahedronGeometry(1, 1);
   const shadeColors = [0x4f8236, 0x5d923d, 0x447431];
+  const shadeTreeMat: LandmarkMaterial = lowPower
+    ? new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })
+    : new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.78 });
+
+  function paintNonIndexed(raw: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
+    const g = raw.index ? raw.toNonIndexed() : raw;
+    g.deleteAttribute('uv');
+    const c = new THREE.Color(hex);
+    const colors = new Float32Array(g.attributes.position.count * 3);
+    for (let k = 0; k < colors.length; k += 3) {
+      colors[k] = c.r;
+      colors[k + 1] = c.g;
+      colors[k + 2] = c.b;
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    return g;
+  }
+
+  interface ShadeTreeItem {
+    x: number;
+    y: number;
+    z: number;
+    rotY: number;
+    scale: number;
+    start: number;
+  }
+  const shadeTreeGroups: ShadeTreeItem[][] = [[], [], []];
   for (let i = 0; i < pvShadeTrees.length; i++) {
     const [tx, tz, sc] = pvShadeTrees[i];
-    const tree = assembly(tx, tz, i * 1.1, 0.56 + (i % 7) * 0.02);
-    const trunk = new THREE.Mesh(shadeTrunkGeo, getMat(0x6c4c34, 0.85));
-    trunk.scale.setScalar(sc);
-    trunk.position.set(0, 2.5 * sc, 0);
-    trunk.castShadow = true;
-    tree.add(trunk);
-    const cMat = getMat(shadeColors[i % shadeColors.length], 0.78);
+    shadeTreeGroups[i % shadeColors.length].push({
+      x: tx,
+      y: sampler.getHeight(tx, tz),
+      z: tz,
+      rotY: -(i * 1.1),
+      scale: sc,
+      start: 0.56 + (i % 7) * 0.02,
+    });
+  }
+
+  const shadeMeshes: Array<{ mesh: THREE.InstancedMesh; items: ShadeTreeItem[] }> = [];
+  for (let v = 0; v < shadeColors.length; v++) {
+    const items = shadeTreeGroups[v];
+    if (items.length === 0) continue;
+    const parts: THREE.BufferGeometry[] = [];
+    const trunkPart = new THREE.CylinderGeometry(0.45, 0.68, 5.2, 6);
+    trunkPart.translate(0, 2.5, 0);
+    parts.push(paintNonIndexed(trunkPart, 0x6c4c34));
     for (const [ox, oy, oz, rx, ry, rz] of [
       [0, 7.0, 0, 4.0, 3.6, 3.8],
       [-2.1, 5.8, 1.2, 2.8, 2.5, 2.7],
       [2.0, 6.0, -1.1, 2.9, 2.6, 2.6],
     ]) {
-      const puff = new THREE.Mesh(shadeCrownGeo, cMat);
-      puff.scale.set(rx * sc, ry * sc, rz * sc);
-      puff.position.set(ox * sc, oy * sc, oz * sc);
-      puff.castShadow = puff.receiveShadow = true;
-      tree.add(puff);
+      const puffPart = new THREE.IcosahedronGeometry(1, 1);
+      puffPart.scale(rx, ry, rz);
+      puffPart.translate(ox, oy, oz);
+      parts.push(paintNonIndexed(puffPart, shadeColors[v]));
     }
+    const treeGeo = mergeGeometries(parts, false);
+    const inst = new THREE.InstancedMesh(treeGeo, shadeTreeMat, items.length);
+    inst.castShadow = inst.receiveShadow = true;
+    inst.frustumCulled = false;
+    group.add(inst);
+    shadeMeshes.push({ mesh: inst, items });
   }
+
+  flushPendingBlocks();
 
   const pavementMat = lowPower
     ? new THREE.MeshLambertMaterial({
@@ -2202,14 +2391,18 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
         polygonOffsetFactor: -0.5,
         polygonOffsetUnits: -0.5,
       });
-  const pavement = new THREE.Mesh(surface.geometry(), pavementMat);
+  const pavement = new THREE.Mesh(surface.geometry(true), pavementMat);
   pavement.receiveShadow = true;
-  alignSurfaces([pavement], sampler);
+  alignSurfaces([pavement], sampler, [surface.lifts]);
   group.add(pavement);
 
-  // Real FEMA houses (already pre-filtered against roads, trails, park polygon, and campus avoidBoxes at pack time!)
-  const rng = createRng(8845);
-  const houses: Array<{
+  // Real FEMA houses (deferred when deferHouses is enabled so visible-first boot stays snappy!)
+  const hip = new THREE.BufferGeometry();
+  hip.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, -0.5, 0, 0.5, -0.26, 1, 0, 0.26, 1, 0], 3));
+  hip.setIndex([0, 4, 1, 1, 4, 5, 1, 5, 2, 2, 5, 3, 3, 5, 4, 3, 4, 0, 0, 1, 2, 0, 2, 3]);
+  hip.computeVertexNormals();
+
+  interface HouseEntry {
     x: number;
     y: number;
     z: number;
@@ -2219,99 +2412,213 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     d: number;
     start: number;
     drop: number;
-  }> = [];
-
-  for (const b of osm.buildings) {
-    const w = (b.isApartments ? 14 : 10.5) + rng() * 2.0;
-    const d = (b.isApartments ? 10 : 8.5) + rng() * 1.8;
-    const h = (b.multiStory ? 7.2 : 5.2) + rng() * 1.6;
-    houses.push({
-      x: b.cx,
-      z: b.cz,
-      angle: b.angle,
-      w,
-      h,
-      d,
-      y: sampler.getHeight(b.cx, b.cz),
-      start: 0.42 + 0.25 * Math.min(1, Math.hypot(b.cx, b.cz) / 3000) + rng() * 0.03,
-      drop: 110 + 80 * rng(),
-    });
+    wallHex: number;
+    roofHex: number;
   }
 
-  // Prevent neighboring dense townhomes/houses from intersecting walls or +1.5m roof eaves!
-  const houseCells = new Map<number, number[]>();
-  for (let i = 0; i < houses.length; i++) {
-    const h = houses[i];
-    const key = Math.floor(h.x / 24) * 65536 + Math.floor(h.z / 24);
-    let bucket = houseCells.get(key);
-    if (!bucket) {
-      bucket = [];
-      houseCells.set(key, bucket);
+  let housesBuilt = false;
+  let allHousesShown = false;
+  let visibleHouseCount = 0;
+  let houses: HouseEntry[] = [];
+  let walls: THREE.InstancedMesh | null = null;
+  let roofs: THREE.InstancedMesh | null = null;
+  let houseStates: Uint8Array = new Uint8Array(0);
+  const transform = new THREE.Object3D();
+  const dropScratch: DropState = { visible: false, yOffset: 0, scale: 0.001, landed: false };
+  let settled = false;
+  let lastProgress = -1;
+
+  function hydrateHouses(): boolean {
+    if (housesBuilt) return true;
+    housesBuilt = true;
+    const rng = createRng(8845);
+    const rawHouses: HouseEntry[] = [];
+
+    for (const b of osm.buildings) {
+      const w = (b.isApartments ? 14 : 10.5) + rng() * 2.0;
+      const d = (b.isApartments ? 10 : 8.5) + rng() * 1.8;
+      const h = (b.multiStory ? 7.2 : 5.2) + rng() * 1.6;
+      rawHouses.push({
+        x: b.cx,
+        z: b.cz,
+        angle: b.angle,
+        w,
+        h,
+        d,
+        y: sampler.getHeight(b.cx, b.cz),
+        start: 0.42 + 0.25 * Math.min(1, Math.hypot(b.cx, b.cz) / 3000) + rng() * 0.03,
+        drop: 110 + 80 * rng(),
+        wallHex: 0,
+        roofHex: 0,
+      });
     }
-    bucket.push(i);
-  }
-  for (let i = 0; i < houses.length; i++) {
-    const a = houses[i];
-    const cx = Math.floor(a.x / 24);
-    const cz = Math.floor(a.z / 24);
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dz = -1; dz <= 1; dz++) {
-        const bucket = houseCells.get((cx + dx) * 65536 + (cz + dz));
-        if (!bucket) continue;
-        for (const j of bucket) {
-          if (j <= i) continue;
-          const b = houses[j];
-          const dist = Math.hypot(b.x - a.x, b.z - a.z);
-          // Conservative bounding circle including 1.5m roof overhang (+0.9m eave gap)
-          const rA = Math.hypot(a.w + 1.5, a.d + 1.5) * 0.46;
-          const rB = Math.hypot(b.w + 1.5, b.d + 1.5) * 0.46;
-          if (dist > 1 && dist < rA + rB + 0.9) {
-            const shrink = Math.max(0.62, (dist - 0.9) / Math.max(1, rA + rB));
-            a.w = Math.max(6.2, a.w * shrink);
-            a.d = Math.max(5.5, a.d * shrink);
-            b.w = Math.max(6.2, b.w * shrink);
-            b.d = Math.max(5.5, b.d * shrink);
+
+    // Prevent neighboring dense townhomes/houses from intersecting walls or +1.5m roof eaves!
+    if (rawHouses.length > 0) {
+      let minHx = Infinity;
+      let maxHx = -Infinity;
+      let minHz = Infinity;
+      let maxHz = -Infinity;
+      for (let i = 0; i < rawHouses.length; i++) {
+        const h = rawHouses[i];
+        if (h.x < minHx) minHx = h.x;
+        if (h.x > maxHx) maxHx = h.x;
+        if (h.z < minHz) minHz = h.z;
+        if (h.z > maxHz) maxHz = h.z;
+      }
+      const invCell = 1 / 24;
+      const baseX = Math.floor(minHx * invCell);
+      const baseZ = Math.floor(minHz * invCell);
+      const gridW = Math.floor(maxHx * invCell) - baseX + 1;
+      const gridH = Math.floor(maxHz * invCell) - baseZ + 1;
+      const houseCells = Array.from<number[] | undefined>({ length: gridW * gridH });
+      for (let i = 0; i < rawHouses.length; i++) {
+        const h = rawHouses[i];
+        const cx = Math.floor(h.x * invCell) - baseX;
+        const cz = Math.floor(h.z * invCell) - baseZ;
+        const idx = cz * gridW + cx;
+        let bucket = houseCells[idx];
+        if (!bucket) {
+          bucket = [];
+          houseCells[idx] = bucket;
+        }
+        bucket.push(i);
+      }
+      for (let i = 0; i < rawHouses.length; i++) {
+        const a = rawHouses[i];
+        const cx = Math.floor(a.x * invCell) - baseX;
+        const cz = Math.floor(a.z * invCell) - baseZ;
+        const x0 = cx - 1 < 0 ? 0 : cx - 1;
+        const x1 = cx + 1 >= gridW ? gridW - 1 : cx + 1;
+        const z0 = cz - 1 < 0 ? 0 : cz - 1;
+        const z1 = cz + 1 >= gridH ? gridH - 1 : cz + 1;
+        for (let gz = z0; gz <= z1; gz++) {
+          const rowBase = gz * gridW;
+          for (let gx = x0; gx <= x1; gx++) {
+            const bucket = houseCells[rowBase + gx];
+            if (!bucket) continue;
+            for (let k = 0; k < bucket.length; k++) {
+              const j = bucket[k];
+              if (j <= i) continue;
+              const b = rawHouses[j];
+              const dx = b.x - a.x;
+              const dz = b.z - a.z;
+              const dist = Math.hypot(dx, dz);
+              // Conservative bounding circle including 1.5m roof overhang (+0.9m eave gap)
+              const rA = Math.hypot(a.w + 1.5, a.d + 1.5) * 0.46;
+              const rB = Math.hypot(b.w + 1.5, b.d + 1.5) * 0.46;
+              if (dist > 1 && dist < rA + rB + 0.9) {
+                const shrink = Math.max(0.62, (dist - 0.9) / Math.max(1, rA + rB));
+                a.w = Math.max(6.2, a.w * shrink);
+                a.d = Math.max(5.5, a.d * shrink);
+                b.w = Math.max(6.2, b.w * shrink);
+                b.d = Math.max(5.5, b.d * shrink);
+              }
+            }
           }
         }
       }
     }
-  }
 
-  const hip = new THREE.BufferGeometry();
-  hip.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, -0.5, 0.5, 0, -0.5, 0.5, 0, 0.5, -0.5, 0, 0.5, -0.26, 1, 0, 0.26, 1, 0], 3));
-  hip.setIndex([0, 4, 1, 1, 4, 5, 1, 5, 2, 2, 5, 3, 3, 5, 4, 3, 4, 0, 0, 1, 2, 0, 2, 3]);
-  hip.computeVertexNormals();
+    // Gently softened neighborhood house palette (50% muted vs park so Rockrimmon & Tech Center stay warm without overpowering the park)
+    const wallPalette = [0xf5e8d2, 0xe0d9ca, 0xc5d0d5, 0xdecaae];
+    const roofPalette = [0x697a8d, 0x5f5e61, 0xb57660, 0x907464, 0x7f8f7f];
+    for (let i = 0; i < rawHouses.length; i++) {
+      rawHouses[i].wallHex = wallPalette[Math.floor(rng() * wallPalette.length)];
+    }
+    for (let i = 0; i < rawHouses.length; i++) {
+      rawHouses[i].roofHex = roofPalette[Math.floor(rng() * roofPalette.length)];
+    }
 
-  function instances(geometry: THREE.BufferGeometry, palette: number[]): THREE.InstancedMesh {
-    const mat = lowPower ? new THREE.MeshLambertMaterial({ flatShading: true }) : new THREE.MeshStandardMaterial({ flatShading: true });
-    const mesh = new THREE.InstancedMesh(geometry, mat, houses.length);
-    mesh.castShadow = mesh.receiveShadow = true;
-    mesh.frustumCulled = false;
-    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    if (deferHouses && initialCamera && rawHouses.length > 0) {
+      initialCamera.updateMatrixWorld();
+      const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(initialCamera.projectionMatrix, initialCamera.matrixWorldInverse));
+      const sphere = new THREE.Sphere(new THREE.Vector3(), 22);
+      const visible: HouseEntry[] = [];
+      const offscreen: HouseEntry[] = [];
+      for (let i = 0; i < rawHouses.length; i++) {
+        const h = rawHouses[i];
+        sphere.center.set(h.x, h.y + h.h * 0.5, h.z);
+        if (frustum.intersectsSphere(sphere)) visible.push(h);
+        else offscreen.push(h);
+      }
+      visibleHouseCount = visible.length;
+      houses = visible.concat(offscreen);
+      allHousesShown = visibleHouseCount >= houses.length;
+    } else {
+      houses = rawHouses;
+      visibleHouseCount = houses.length;
+      allHousesShown = true;
+    }
+
+    const wallMat = lowPower ? new THREE.MeshLambertMaterial({ flatShading: true }) : new THREE.MeshStandardMaterial({ flatShading: true });
+    const roofMat = lowPower ? new THREE.MeshLambertMaterial({ flatShading: true }) : new THREE.MeshStandardMaterial({ flatShading: true });
+    const wallMesh = new THREE.InstancedMesh(cube, wallMat, houses.length);
+    const roofMesh = new THREE.InstancedMesh(hip, roofMat, houses.length);
+    wallMesh.castShadow = wallMesh.receiveShadow = true;
+    roofMesh.castShadow = roofMesh.receiveShadow = true;
+    wallMesh.frustumCulled = roofMesh.frustumCulled = false;
+    wallMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    roofMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+
     const col = new THREE.Color();
     for (let i = 0; i < houses.length; i++) {
-      col.setHex(palette[Math.floor(rng() * palette.length)]);
-      mesh.setColorAt(i, col);
+      col.setHex(houses[i].wallHex);
+      wallMesh.setColorAt(i, col);
+      col.setHex(houses[i].roofHex);
+      roofMesh.setColorAt(i, col);
     }
-    group.add(mesh);
-    return mesh;
+    const activeCount = allHousesShown ? houses.length : visibleHouseCount;
+    wallMesh.count = roofMesh.count = activeCount;
+    wallMesh.visible = roofMesh.visible = false;
+    group.add(wallMesh);
+    group.add(roofMesh);
+    walls = wallMesh;
+    roofs = roofMesh;
+    houseStates = new Uint8Array(houses.length);
+
+    if (lastProgress >= 0) {
+      settled = false;
+      updateBuild(lastProgress);
+    }
+    return true;
   }
 
-  // Gently softened neighborhood house palette (50% muted vs park so Rockrimmon & Tech Center stay warm without overpowering the park)
-  const walls = instances(cube, [0xf5e8d2, 0xe0d9ca, 0xc5d0d5, 0xdecaae]);
-  const roofs = instances(hip, [0x697a8d, 0x5f5e61, 0xb57660, 0x907464, 0x7f8f7f]);
-  const transform = new THREE.Object3D();
-  const dropScratch: DropState = { visible: false, yOffset: 0, scale: 0.001, landed: false };
-  const houseStates = new Uint8Array(houses.length);
-  let settled = false;
-  let lastProgress = -1;
+  function flushAllHouses(): void {
+    if (!housesBuilt) {
+      allHousesShown = true;
+      hydrateHouses();
+      return;
+    }
+    if (allHousesShown) return;
+    allHousesShown = true;
+    if (walls && roofs) {
+      walls.count = roofs.count = houses.length;
+    }
+    if (lastProgress >= 0) {
+      settled = false;
+      updateBuild(lastProgress);
+    }
+  }
+
+  if (!deferHouses) {
+    hydrateHouses();
+  }
 
   function updateBuild(p: number): void {
-    if (settled && p >= 0.99) return;
+    if (p >= 0.41 && !housesBuilt) {
+      hydrateHouses();
+    }
+    if (p >= 0.72 && housesBuilt && !allHousesShown) {
+      allHousesShown = true;
+      if (walls && roofs) walls.count = roofs.count = houses.length;
+      settled = false;
+    }
+    if (housesBuilt && allHousesShown && settled && p >= 0.99) return;
     const isReset = p < lastProgress;
     lastProgress = p;
-    const nowSettled = p >= 0.99;
-    if (isReset) {
+    const nowSettled = housesBuilt && allHousesShown && p >= 0.99;
+    if (isReset && walls && roofs) {
       houseStates.fill(DropPhase.Hidden);
       // SAFETY: THREE.InstancedMesh constructs instanceMatrix with new Float32Array(count * 16).
       (walls.instanceMatrix.array as Float32Array).fill(0);
@@ -2338,10 +2645,30 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
       object.position.y = y + state.yOffset;
       object.scale.setScalar(state.scale);
     }
+    for (let gIdx = 0; gIdx < shadeMeshes.length; gIdx++) {
+      const { mesh, items } = shadeMeshes[gIdx];
+      let anyVisible = false;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        const state = computeDropStateInto(p, item.start, 0.15, 140, dropScratch);
+        const s = state.visible ? item.scale * state.scale : 0;
+        if (state.visible) anyVisible = true;
+        transform.rotation.set(0, item.rotY, 0);
+        transform.position.set(item.x, item.y + state.yOffset, item.z);
+        transform.scale.set(s, s, s);
+        transform.updateMatrix();
+        mesh.setMatrixAt(i, transform.matrix);
+      }
+      mesh.visible = anyVisible;
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+    if (!walls || !roofs) return;
     walls.visible = roofs.visible = p > 0.42;
     if (!walls.visible) return;
+    const activeCount = allHousesShown ? houses.length : visibleHouseCount;
+    walls.count = roofs.count = activeCount;
     let dirty = false;
-    for (let i = 0; i < houses.length; i++) {
+    for (let i = 0; i < activeCount; i++) {
       const prevState = houseStates[i];
       if (prevState === DropPhase.Landed) continue;
       const house = houses[i];
@@ -2349,7 +2676,7 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
       if (!state.visible && prevState === DropPhase.Hidden) continue;
       const s = state.visible ? state.scale : 0;
       const yOffset = state.yOffset;
-      transform.rotation.y = -house.angle;
+      transform.rotation.set(0, -house.angle, 0);
       transform.position.set(house.x, house.y + yOffset + (s * (house.h - 9)) / 2, house.z);
       transform.scale.set(house.w * s, (house.h + 9) * s, house.d * s);
       transform.updateMatrix();
@@ -2376,6 +2703,8 @@ export function buildLandmarks(osm: OsmFeaturesData, _trailheads: TrailheadInfo[
     parkingSpots,
     roadPaths,
     avoidBoxes,
+    hydrateHouses,
+    flushAllHouses,
     updateBuild,
     setWireframeOnly(only) {
       group.visible = !only;

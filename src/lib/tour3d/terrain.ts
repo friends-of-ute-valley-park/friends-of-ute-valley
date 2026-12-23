@@ -7,6 +7,8 @@ export interface TerrainHandle extends WorldLayerHandle {
   setReveal(value: number): void;
   getSurfaceHeight(x: number, z: number): number;
   shadeGround(props: GroundProp[]): void;
+  hydrateInnerColors(sampler: TerrainSampler): void;
+  hydrateOuterColors(sampler: TerrainSampler): void;
   hydrateColors(sampler: TerrainSampler): void;
 }
 
@@ -537,10 +539,14 @@ export function buildTerrain(sampler: TerrainSampler | ElevationSampler, options
   innerMesh.name = 'terrain-inner';
   group.add(innerMesh);
 
-  // Zero-allocation numeric spatial hash + direct 2D barycentric intersection over inner terrain triangles
+  // Flat CSR 2D spatial grid + direct 2D barycentric intersection over inner terrain triangles
   const posArr = inner.positions;
-  const cellSize = 64;
-  const triCells = new Map<number, number[]>();
+  const gridMinX = -2600;
+  const gridMinZ = -2600;
+  const cellSize = 36;
+  const invCellSize = 1 / cellSize;
+  const gridDim = 146;
+  const cellCounts = new Int32Array(gridDim * gridDim);
 
   for (let o = 0; o < posArr.length; o += 9) {
     const x0 = posArr[o];
@@ -549,29 +555,56 @@ export function buildTerrain(sampler: TerrainSampler | ElevationSampler, options
     const z1 = posArr[o + 5];
     const x2 = posArr[o + 6];
     const z2 = posArr[o + 8];
-    const minCx = Math.floor(Math.min(x0, x1, x2) / cellSize);
-    const maxCx = Math.floor(Math.max(x0, x1, x2) / cellSize);
-    const minCz = Math.floor(Math.min(z0, z1, z2) / cellSize);
-    const maxCz = Math.floor(Math.max(z0, z1, z2) / cellSize);
-    for (let cx = minCx; cx <= maxCx; cx++) {
-      for (let cz = minCz; cz <= maxCz; cz++) {
-        const key = (cx + 1024) * 2048 + (cz + 1024);
-        let bucket = triCells.get(key);
-        if (!bucket) {
-          bucket = [];
-          triCells.set(key, bucket);
-        }
-        bucket.push(o);
+    const minCx = Math.max(0, Math.min(gridDim - 1, Math.floor((Math.min(x0, x1, x2) - gridMinX) * invCellSize)));
+    const maxCx = Math.max(0, Math.min(gridDim - 1, Math.floor((Math.max(x0, x1, x2) - gridMinX) * invCellSize)));
+    const minCz = Math.max(0, Math.min(gridDim - 1, Math.floor((Math.min(z0, z1, z2) - gridMinZ) * invCellSize)));
+    const maxCz = Math.max(0, Math.min(gridDim - 1, Math.floor((Math.max(z0, z1, z2) - gridMinZ) * invCellSize)));
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const rowBase = cz * gridDim;
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        cellCounts[rowBase + cx]++;
+      }
+    }
+  }
+
+  const cellStart = new Int32Array(gridDim * gridDim + 1);
+  let totalRefs = 0;
+  for (let i = 0; i < cellCounts.length; i++) {
+    cellStart[i] = totalRefs;
+    totalRefs += cellCounts[i];
+  }
+  cellStart[cellCounts.length] = totalRefs;
+
+  const cellCursor = cellStart.slice(0, cellCounts.length);
+  const triOffsets = new Int32Array(totalRefs);
+  for (let o = 0; o < posArr.length; o += 9) {
+    const x0 = posArr[o];
+    const z0 = posArr[o + 2];
+    const x1 = posArr[o + 3];
+    const z1 = posArr[o + 5];
+    const x2 = posArr[o + 6];
+    const z2 = posArr[o + 8];
+    const minCx = Math.max(0, Math.min(gridDim - 1, Math.floor((Math.min(x0, x1, x2) - gridMinX) * invCellSize)));
+    const maxCx = Math.max(0, Math.min(gridDim - 1, Math.floor((Math.max(x0, x1, x2) - gridMinX) * invCellSize)));
+    const minCz = Math.max(0, Math.min(gridDim - 1, Math.floor((Math.min(z0, z1, z2) - gridMinZ) * invCellSize)));
+    const maxCz = Math.max(0, Math.min(gridDim - 1, Math.floor((Math.max(z0, z1, z2) - gridMinZ) * invCellSize)));
+    for (let cz = minCz; cz <= maxCz; cz++) {
+      const rowBase = cz * gridDim;
+      for (let cx = minCx; cx <= maxCx; cx++) {
+        triOffsets[cellCursor[rowBase + cx]++] = o;
       }
     }
   }
 
   function getSurfaceHeight(x: number, z: number): number {
-    const key = (Math.floor(x / cellSize) + 1024) * 2048 + (Math.floor(z / cellSize) + 1024);
-    const bucket = triCells.get(key);
-    if (bucket) {
-      for (let i = 0; i < bucket.length; i++) {
-        const o = bucket[i];
+    const gx = Math.floor((x - gridMinX) * invCellSize);
+    const gz = Math.floor((z - gridMinZ) * invCellSize);
+    if (gx >= 0 && gx < gridDim && gz >= 0 && gz < gridDim) {
+      const cell = gz * gridDim + gx;
+      const start = cellStart[cell];
+      const end = cellStart[cell + 1];
+      for (let i = start; i < end; i++) {
+        const o = triOffsets[i];
         const ax = posArr[o];
         const az = posArr[o + 2];
         const bx = posArr[o + 3];
@@ -587,7 +620,7 @@ export function buildTerrain(sampler: TerrainSampler | ElevationSampler, options
         const v2z = z - az;
 
         const denom = v0x * v1z - v1x * v0z;
-        if (Math.abs(denom) < 1e-8) continue;
+        if (denom > -1e-8 && denom < 1e-8) continue;
         const invDenom = 1 / denom;
         const u = (v2x * v1z - v1x * v2z) * invDenom;
         if (u < -1e-5 || u > 1 + 1e-5) continue;
@@ -623,12 +656,29 @@ export function buildTerrain(sampler: TerrainSampler | ElevationSampler, options
   outerMesh.name = 'terrain-outer';
   group.add(outerMesh);
 
+  let innerColorsReady = false;
+  let outerColorsReady = false;
+
   if (!deferColors && 'sampleLandcover' in sampler) {
     populateFacetColors(inner, sampler, false);
     populateFacetColors(outer, sampler, true);
+    innerColorsReady = true;
+    outerColorsReady = true;
   }
 
   let forcedWireframe = false;
+
+  function hydrateInnerColors(fullSampler: TerrainSampler): void {
+    if (innerColorsReady) return;
+    populateFacetColors(inner, fullSampler, false);
+    innerColorsReady = true;
+  }
+
+  function hydrateOuterColors(fullSampler: TerrainSampler): void {
+    if (outerColorsReady) return;
+    populateFacetColors(outer, fullSampler, true);
+    outerColorsReady = true;
+  }
 
   return {
     group,
@@ -636,9 +686,11 @@ export function buildTerrain(sampler: TerrainSampler | ElevationSampler, options
     shadeGround(props) {
       shade.value = groundShade(props);
     },
+    hydrateInnerColors,
+    hydrateOuterColors,
     hydrateColors(fullSampler: TerrainSampler) {
-      populateFacetColors(inner, fullSampler, false);
-      populateFacetColors(outer, fullSampler, true);
+      hydrateInnerColors(fullSampler);
+      hydrateOuterColors(fullSampler);
     },
     setReveal(value: number) {
       revealUniform.value = forcedWireframe ? 0 : Math.max(0, Math.min(1, value));

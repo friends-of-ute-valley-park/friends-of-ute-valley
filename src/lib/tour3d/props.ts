@@ -24,9 +24,14 @@ export interface PropObstacle {
   kind: 'pine' | 'oak' | 'rock';
 }
 
+export interface PropsBuildOptions {
+  deferSecondary?: boolean;
+}
+
 export interface PropsHandle extends WorldLayerHandle {
   group: THREE.Group;
   propObstacles: PropObstacle[];
+  hydrateSecondaryProps(): void;
 }
 
 const pine = ['#32684f', '#447548', '#29594c', '#568345', '#3e7261'];
@@ -242,7 +247,12 @@ function buildBushGeometries(lowPower: boolean): THREE.BufferGeometry[] {
   ];
 }
 
+const vehicleGeoCache = new Map<number, THREE.BufferGeometry>();
+
 export function vehicleGeometry(index: number, bus = false): THREE.BufferGeometry {
+  const cacheKey = bus ? -1 : index % paint.length;
+  const cached = vehicleGeoCache.get(cacheKey);
+  if (cached) return cached;
   const parts: THREE.BufferGeometry[] = [];
   const body = bus ? '#f3ba24' : paint[index % paint.length];
   const glass = '#23394a';
@@ -284,19 +294,27 @@ export function vehicleGeometry(index: number, bus = false): THREE.BufferGeometr
       block(end > 0 ? '#fff9c4' : '#a22019', side * width * 0.33, bus ? 1.7 : 1.3, (end * length) / 2, 0.73, 0.38, 0.12);
     }
   }
-  return mergeGeometries(parts);
+  const merged = mergeGeometries(parts);
+  vehicleGeoCache.set(cacheKey, merged);
+  return merged;
 }
 
 function trailIndex(trails: Array<{ points: THREE.Vector3[] }>, parking: ParkingSpotInput[], roads: OsmRoad[], buildings: OsmBuilding[]): (x: number, z: number, extraRadius?: number) => boolean {
-  const cells = new Map<number, Array<{ x: number; z: number; radius: number }>>();
+  const rawX: number[] = [];
+  const rawZ: number[] = [];
+  const rawR: number[] = [];
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
   function add(x: number, z: number, radius: number): void {
-    const key = Math.floor(x / 16) * 65536 + Math.floor(z / 16);
-    let bucket = cells.get(key);
-    if (!bucket) {
-      bucket = [];
-      cells.set(key, bucket);
-    }
-    bucket.push({ x, z, radius });
+    rawX.push(x);
+    rawZ.push(z);
+    rawR.push(radius);
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (z < minZ) minZ = z;
+    if (z > maxZ) maxZ = z;
   }
   for (const { points } of trails) {
     if (points.length) add(points[0].x, points[0].z, 13);
@@ -322,17 +340,65 @@ function trailIndex(trails: Array<{ points: THREE.Vector3[] }>, parking: Parking
   for (const spot of parking) add(spot.x, spot.z, 16);
   // Keep yard pines, bushes, and rocks strictly outside all 7,200+ FEMA house footprints!
   for (const b of buildings) add(b.cx, b.cz, b.isApartments ? 15.5 : 13.5);
+
+  const count = rawX.length;
+  if (count === 0) return () => false;
+
+  const cellSize = 16;
+  const invCell = 1 / cellSize;
+  const baseCx = Math.floor(minX * invCell);
+  const baseCz = Math.floor(minZ * invCell);
+  const gridW = Math.floor(maxX * invCell) - baseCx + 1;
+  const gridH = Math.floor(maxZ * invCell) - baseCz + 1;
+  const numCells = gridW * gridH;
+  const counts = new Int32Array(numCells);
+
+  for (let i = 0; i < count; i++) {
+    const cx = Math.floor(rawX[i] * invCell) - baseCx;
+    const cz = Math.floor(rawZ[i] * invCell) - baseCz;
+    counts[cz * gridW + cx]++;
+  }
+
+  const cellStart = new Int32Array(numCells + 1);
+  let total = 0;
+  for (let c = 0; c < numCells; c++) {
+    cellStart[c] = total;
+    total += counts[c];
+  }
+  cellStart[numCells] = total;
+
+  const cursor = cellStart.slice(0, numCells);
+  const ptX = new Float32Array(total);
+  const ptZ = new Float32Array(total);
+  const ptR = new Float32Array(total);
+  for (let i = 0; i < count; i++) {
+    const cx = Math.floor(rawX[i] * invCell) - baseCx;
+    const cz = Math.floor(rawZ[i] * invCell) - baseCz;
+    const dst = cursor[cz * gridW + cx]++;
+    ptX[dst] = rawX[i];
+    ptZ[dst] = rawZ[i];
+    ptR[dst] = rawR[i];
+  }
+
   return (x: number, z: number, extraRadius = 0): boolean => {
-    const key = Math.floor(x / 16) * 65536 + Math.floor(z / 16);
+    const cx = Math.floor(x * invCell) - baseCx;
+    const cz = Math.floor(z * invCell) - baseCz;
     const span = extraRadius > 8 ? 2 : 1;
-    for (let i = -span; i <= span; i++) {
-      for (let j = -span; j <= span; j++) {
-        const near = cells.get(key + i * 65536 + j);
-        if (!near) continue;
-        for (let k = 0; k < near.length; k++) {
-          const p = near[k];
-          const lim = p.radius + extraRadius;
-          if ((x - p.x) ** 2 + (z - p.z) ** 2 <= lim * lim) return true;
+    const x0 = cx - span < 0 ? 0 : cx - span;
+    const x1 = cx + span >= gridW ? gridW - 1 : cx + span;
+    const z0 = cz - span < 0 ? 0 : cz - span;
+    const z1 = cz + span >= gridH ? gridH - 1 : cz + span;
+    for (let gz = z0; gz <= z1; gz++) {
+      const rowBase = gz * gridW;
+      for (let gx = x0; gx <= x1; gx++) {
+        const cell = rowBase + gx;
+        const start = cellStart[cell];
+        const end = cellStart[cell + 1];
+        for (let k = start; k < end; k++) {
+          const lim = ptR[k] + extraRadius;
+          const dx = x - ptX[k];
+          const dz = z - ptZ[k];
+          if (dx * dx + dz * dz <= lim * lim) return true;
         }
       }
     }
@@ -375,7 +441,9 @@ export function buildProps(
   roads: OsmRoad[] = [],
   buildings: OsmBuilding[] = [],
   lowPower = false,
+  options?: PropsBuildOptions,
 ): PropsHandle {
+  const deferSecondary = options?.deferSecondary ?? false;
   const group = new THREE.Group();
   const rng = createRng(5280);
   const range = (a: number, b: number): number => a + rng() * (b - a);
@@ -417,28 +485,42 @@ export function buildProps(
   const bushGroups: Placement[][] = [[], [], [], []];
   const rockGroups: Placement[][] = Array.from({ length: 12 }, () => []);
   const propObstacles: PropObstacle[] = [];
-  const propCells = new Map<number, PropObstacle[]>();
+  const propMinX = -1520;
+  const propMinZ = -1480;
+  const propInvCell = 1 / 24;
+  const propGridW = 146;
+  const propGridH = 110;
+  const propCells = Array.from<PropObstacle[] | undefined>({ length: propGridW * propGridH });
 
   function addPropObstacle(x: number, z: number, r: number, kind: 'pine' | 'oak' | 'rock'): void {
     const ob: PropObstacle = { x, z, r, kind };
     propObstacles.push(ob);
-    const key = Math.floor(x / 24) * 65536 + Math.floor(z / 24);
-    let bucket = propCells.get(key);
+    const gx = Math.floor((x - propMinX) * propInvCell);
+    const gz = Math.floor((z - propMinZ) * propInvCell);
+    if (gx < 0 || gx >= propGridW || gz < 0 || gz >= propGridH) return;
+    const idx = gz * propGridW + gx;
+    let bucket = propCells[idx];
     if (!bucket) {
       bucket = [];
-      propCells.set(key, bucket);
+      propCells[idx] = bucket;
     }
     bucket.push(ob);
   }
 
   function overlapsAnyProp(x: number, z: number, radius: number, kind: 'pine' | 'oak' | 'rock'): boolean {
-    const cx = Math.floor(x / 24);
-    const cz = Math.floor(z / 24);
-    for (let dx = -1; dx <= 1; dx++) {
-      for (let dz = -1; dz <= 1; dz++) {
-        const bucket = propCells.get((cx + dx) * 65536 + (cz + dz));
+    const cx = Math.floor((x - propMinX) * propInvCell);
+    const cz = Math.floor((z - propMinZ) * propInvCell);
+    const z0 = cz - 1 < 0 ? 0 : cz - 1;
+    const z1 = cz + 1 >= propGridH ? propGridH - 1 : cz + 1;
+    const x0 = cx - 1 < 0 ? 0 : cx - 1;
+    const x1 = cx + 1 >= propGridW ? propGridW - 1 : cx + 1;
+    for (let gz = z0; gz <= z1; gz++) {
+      const rowBase = gz * propGridW;
+      for (let gx = x0; gx <= x1; gx++) {
+        const bucket = propCells[rowBase + gx];
         if (!bucket) continue;
-        for (const p of bucket) {
+        for (let k = 0; k < bucket.length; k++) {
+          const p = bucket[k];
           let minDist = p.r + radius;
           if (kind === 'pine' && p.kind === 'pine') {
             // Allow natural woodland canopies nearby while strictly preventing intersecting trunks!
@@ -450,7 +532,9 @@ export function buildProps(
           } else if (kind === 'rock') {
             minDist = p.r + radius + (p.kind === 'pine' ? 1.5 : 0.95);
           }
-          if ((x - p.x) ** 2 + (z - p.z) ** 2 < minDist * minDist) return true;
+          const dx = x - p.x;
+          const dz = z - p.z;
+          if (dx * dx + dz * dz < minDist * minDist) return true;
         }
       }
     }
@@ -465,6 +549,21 @@ export function buildProps(
       const yard = kind === 'yard';
       const x = range(-1510, 1940);
       const z = range(-1460, 1120);
+
+      // O(1) landcover rejection before polygon/spatial-hash checks (preserves exact RNG call order)
+      const lc = sampler.sampleLandcover(x, z, lcScratch);
+      let rockPinon = false;
+      let rockSlope = 0;
+      if (kind === 'rock') {
+        rockPinon = x >= -950 && x <= -680 && z >= 360 && z <= 620;
+        rockSlope = sampler.getSlope(x, z);
+        if (!rockPinon && lc.rock < 0.34 && rockSlope < 0.22) continue;
+      } else if (kind === 'oak') {
+        if (lc.scrub < 0.26 && lc.canopy < 0.22 && lc.rock < 0.35) continue;
+      } else if (lc.canopy < (yard ? 0.55 : 0.34)) {
+        continue;
+      }
+
       if (sampler.isInsidePark(x, z) === yard || blocked(x, z, kind === 'rock' ? 9 : yard ? 4 : 2)) continue;
       let inAvoid = false;
       for (const b of avoidBoxes) {
@@ -475,12 +574,8 @@ export function buildProps(
       }
       if (inAvoid) continue;
 
-      const lc = sampler.sampleLandcover(x, z, lcScratch);
       if (kind === 'rock') {
-        const pinon = x >= -950 && x <= -680 && z >= 360 && z <= 620;
-        const slope = sampler.getSlope(x, z);
-        if (!pinon && lc.rock < 0.34 && slope < 0.22) continue;
-        if (rng() > Math.max(lc.rock, slope, pinon ? 0.72 : 0)) continue;
+        if (rng() > Math.max(lc.rock, rockSlope, rockPinon ? 0.72 : 0)) continue;
         // Organic mix of smaller trailside stones (2.2m) up to bold Front Range hogback outcrops (10.2m)
         const r = 2.2 + rng() ** 1.3 * 8.0;
         const variant = Math.floor(rng() * 12);
@@ -494,7 +589,6 @@ export function buildProps(
         rockGroups[variant].push(placement(x, z, new THREE.Vector3(r, sy, sz), range(0.26, 0.54), rockYaw));
         addPropObstacle(x, z, rockFootprintR, 'rock');
       } else if (kind === 'oak') {
-        if (lc.scrub < 0.26 && lc.canopy < 0.22 && lc.rock < 0.35) continue;
         if (rng() > Math.max(lc.scrub, lc.canopy * 0.45, lc.rock * 0.8)) continue;
         // Varied Gambel oak / scrub oak heights: small low tufts (~2 ft) up to spreading waist/head-high thickets (~8-10 ft), never tree-sized!
         const variant = Math.floor(rng() * 4);
@@ -506,7 +600,7 @@ export function buildProps(
         bushGroups[variant].push(placement(x, z, new THREE.Vector3(baseW, baseH, baseD), range(0.34, 0.78)));
         addPropObstacle(x, z, oakFootprintR, 'oak');
       } else {
-        if (lc.canopy < (yard ? 0.55 : 0.34) || sampler.getSlope(x, z) > 0.61) continue;
+        if (sampler.getSlope(x, z) > 0.61) continue;
         if (rng() > ((lc.canopy - 0.25) / 0.75) ** 1.4) continue;
         const h = range(16, 28);
         const pineR = h * 0.34;
@@ -545,52 +639,8 @@ export function buildProps(
     batch(`Sandstone rock ${i + 1}`, shadeByHeight(rockGeos[i], 0, 0.95, 0.74, 1.32), rockGroups[i], sandstone);
   }
 
-  // Scatter small drifts together, sampling the actual faceted surface under each plant.
-  const meadowRng = createRng(719);
-  const blooms = [undefined, '#ffca36', '#a896fa', '#fff1cc'];
-  const patches: Placement[][] = blooms.map(() => []);
-  for (let i = 0; i < (lowPower ? 2600 : 4200); i++) {
-    const cx = meadowRng() * 3450 - 1510;
-    const cz = meadowRng() * 2580 - 1460;
-    if (!sampler.isInsidePark(cx, cz) || sampler.getSlope(cx, cz) > 0.4 || avoidBoxes.some((b) => cx > b.minX - 16 && cx < b.maxX + 16 && cz > b.minZ - 16 && cz < b.maxZ + 16)) continue;
-    const variant = meadowRng() < 0.55 ? 0 : 1 + Math.floor(meadowRng() * 3);
-    for (let j = 0; j < 5; j++) {
-      const x = cx + meadowRng() * 22 - 11;
-      const z = cz + meadowRng() * 14 - 7;
-      if (blocked(x, z) || overlapsAnyProp(x, z, 1, 'oak') || !sampler.isInsidePark(x, z)) continue;
-      const scale = 0.7 + meadowRng() * 0.92;
-      patches[j % 2 ? 0 : variant].push({
-        x,
-        y: sampler.getHeight(x, z),
-        z,
-        size: new THREE.Vector3(scale, scale, scale),
-        angle: meadowRng() * Math.PI * 2,
-        startAt: 0.4 + meadowRng() * 0.37,
-        height: 18,
-        tint: 0,
-      });
-    }
-  }
-  blooms.forEach((bloom, i) => batch(`Meadow ${i}`, meadowClump(bloom), patches[i]));
-
   function puff(x: number, y: number, z: number, w: number, h: number, d: number): THREE.BufferGeometry {
     return new THREE.IcosahedronGeometry(1, 1).scale(w, h, d).translate(x, y, z);
-  }
-
-  for (let i = 0; i <= paint.length; i++) {
-    const bus = i === paint.length;
-    const spotItems: Placement[] = [];
-    for (let j = 0; j < parkingSpots.length; j++) {
-      const p = parkingSpots[j];
-      const matches = p.isBus ? bus : j % paint.length === i;
-      if (!matches) continue;
-      // Compact parked cars (0.85x) sit cleanly centered inside painted parking stalls without overlapping neighbors!
-      const carScale = bus ? 1 : 0.85;
-      spotItems.push(placement(p.x, p.z, new THREE.Vector3(carScale, carScale, carScale), range(0.56, 0.84), p.angle, sampler.getHeight(p.x, p.z) + 1.18));
-    }
-    if (spotItems.length) {
-      batch(bus ? 'School buses' : 'Parked cars', vehicleGeometry(i, bus), spotItems);
-    }
   }
 
   const cloudGeo = mergeGeometries([
@@ -625,13 +675,75 @@ export function buildProps(
   cloudMesh.material = new THREE.MeshBasicMaterial({ vertexColors: true });
   cloudMesh.castShadow = false;
   cloudMesh.receiveShadow = false;
+
   const transform = new THREE.Object3D();
   const dropScratch: DropState = { visible: false, yOffset: 0, scale: 0.001, landed: false };
   let settled = false;
   let lastProgress = -1;
+  let secondaryReady = false;
+
+  function hydrateSecondaryProps(): void {
+    if (secondaryReady) return;
+    secondaryReady = true;
+    // Scatter small drifts together, sampling the actual faceted surface under each plant.
+    const meadowRng = createRng(719);
+    const blooms = [undefined, '#ffca36', '#a896fa', '#fff1cc'];
+    const patches: Placement[][] = blooms.map(() => []);
+    for (let i = 0; i < (lowPower ? 2600 : 4200); i++) {
+      const cx = meadowRng() * 3450 - 1510;
+      const cz = meadowRng() * 2580 - 1460;
+      if (!sampler.isInsidePark(cx, cz) || sampler.getSlope(cx, cz) > 0.4 || avoidBoxes.some((b) => cx > b.minX - 16 && cx < b.maxX + 16 && cz > b.minZ - 16 && cz < b.maxZ + 16)) continue;
+      const variant = meadowRng() < 0.55 ? 0 : 1 + Math.floor(meadowRng() * 3);
+      for (let j = 0; j < 5; j++) {
+        const x = cx + meadowRng() * 22 - 11;
+        const z = cz + meadowRng() * 14 - 7;
+        if (blocked(x, z) || overlapsAnyProp(x, z, 1, 'oak') || !sampler.isInsidePark(x, z)) continue;
+        const scale = 0.7 + meadowRng() * 0.92;
+        patches[j % 2 ? 0 : variant].push({
+          x,
+          y: sampler.getHeight(x, z),
+          z,
+          size: new THREE.Vector3(scale, scale, scale),
+          angle: meadowRng() * Math.PI * 2,
+          startAt: 0.4 + meadowRng() * 0.37,
+          height: 18,
+          tint: 0,
+        });
+      }
+    }
+    blooms.forEach((bloom, i) => batch(`Meadow ${i}`, meadowClump(bloom), patches[i]));
+
+    for (let i = 0; i <= paint.length; i++) {
+      const bus = i === paint.length;
+      const spotItems: Placement[] = [];
+      for (let j = 0; j < parkingSpots.length; j++) {
+        const p = parkingSpots[j];
+        const matches = p.isBus ? bus : j % paint.length === i;
+        if (!matches) continue;
+        // Compact parked cars (0.85x) sit cleanly centered inside painted parking stalls without overlapping neighbors!
+        const carScale = bus ? 1 : 0.85;
+        spotItems.push(placement(p.x, p.z, new THREE.Vector3(carScale, carScale, carScale), range(0.56, 0.84), p.angle, sampler.getHeight(p.x, p.z) + 1.18));
+      }
+      if (spotItems.length) {
+        batch(bus ? 'School buses' : 'Parked cars', vehicleGeometry(i, bus), spotItems);
+      }
+    }
+
+    if (lastProgress >= 0) {
+      settled = false;
+      updateBuild(lastProgress);
+    }
+  }
+
+  if (!deferSecondary) {
+    hydrateSecondaryProps();
+  }
 
   function updateBuild(progress: number): void {
-    if (settled && progress >= 0.995) return;
+    if (progress >= 0.38 && !secondaryReady) {
+      hydrateSecondaryProps();
+    }
+    if (secondaryReady && settled && progress >= 0.995) return;
     const isReset = progress < lastProgress;
     lastProgress = progress;
     settled = progress >= 0.995;
@@ -683,6 +795,7 @@ export function buildProps(
   return {
     group,
     propObstacles,
+    hydrateSecondaryProps,
     updateBuild,
     updateLive(_dt, elapsed) {
       cloudMesh.position.set(390 * Math.sin(elapsed * 0.003), 0, 120 * Math.sin(elapsed * 0.004));

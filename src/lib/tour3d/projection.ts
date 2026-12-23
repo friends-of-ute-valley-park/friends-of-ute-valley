@@ -54,11 +54,19 @@ export function polygonArea(poly: WorldPoint2D[]): number {
 }
 
 interface PolyBounds {
-  poly: WorldPoint2D[];
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
+  padMinZ: number;
+  invBandH: number;
+  bandCount: number;
+  ex0: Float64Array;
+  ez0: Float64Array;
+  ex1: Float64Array;
+  ez1: Float64Array;
+  bandStart: Int32Array;
+  bandEdges: Int32Array;
 }
 
 const DEFAULT_OUTLINE: WorldPoint2D[] = [
@@ -85,7 +93,65 @@ function computePolyBounds(poly: WorldPoint2D[]): PolyBounds {
     if (z < minZ) minZ = z;
     if (z > maxZ) maxZ = z;
   }
-  return { poly, minX, maxX, minZ, maxZ };
+
+  const bandCount = 64;
+  const padMinZ = minZ - 1e-4;
+  const padSpan = Math.max(1e-3, maxZ + 1e-4 - padMinZ);
+  const invBandH = bandCount / padSpan;
+
+  let edgeCount = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    if (poly[i][1] !== poly[j][1]) edgeCount++;
+  }
+
+  const ex0 = new Float64Array(edgeCount);
+  const ez0 = new Float64Array(edgeCount);
+  const ex1 = new Float64Array(edgeCount);
+  const ez1 = new Float64Array(edgeCount);
+  const counts = new Int32Array(bandCount);
+
+  let e = 0;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0];
+    const zi = poly[i][1];
+    const xj = poly[j][0];
+    const zj = poly[j][1];
+    if (zi === zj) continue;
+    ex0[e] = xi;
+    ez0[e] = zi;
+    ex1[e] = xj;
+    ez1[e] = zj;
+    const eMinZ = zi < zj ? zi : zj;
+    const eMaxZ = zi > zj ? zi : zj;
+    const b0 = Math.max(0, Math.min(bandCount - 1, Math.floor((eMinZ - padMinZ) * invBandH)));
+    const b1 = Math.max(0, Math.min(bandCount - 1, Math.floor((eMaxZ - padMinZ) * invBandH)));
+    for (let b = b0; b <= b1; b++) counts[b]++;
+    e++;
+  }
+
+  const bandStart = new Int32Array(bandCount + 1);
+  let totalRefs = 0;
+  for (let b = 0; b < bandCount; b++) {
+    bandStart[b] = totalRefs;
+    totalRefs += counts[b];
+  }
+  bandStart[bandCount] = totalRefs;
+
+  const cursor = bandStart.slice(0, bandCount);
+  const bandEdges = new Int32Array(totalRefs);
+  for (let idx = 0; idx < edgeCount; idx++) {
+    const zi = ez0[idx];
+    const zj = ez1[idx];
+    const eMinZ = zi < zj ? zi : zj;
+    const eMaxZ = zi > zj ? zi : zj;
+    const b0 = Math.max(0, Math.min(bandCount - 1, Math.floor((eMinZ - padMinZ) * invBandH)));
+    const b1 = Math.max(0, Math.min(bandCount - 1, Math.floor((eMaxZ - padMinZ) * invBandH)));
+    for (let b = b0; b <= b1; b++) {
+      bandEdges[cursor[b]++] = idx;
+    }
+  }
+
+  return { minX, maxX, minZ, maxZ, padMinZ, invBandH, bandCount, ex0, ez0, ex1, ez1, bandStart, bandEdges };
 }
 
 export function createElevationSampler(elevation: ElevationData): ElevationSampler {
@@ -206,8 +272,22 @@ export function createTerrainSampler(elevation: ElevationData, landcover: Landco
   function isInsidePark(x: number, z: number): boolean {
     for (let i = 0; i < polyBounds.length; i++) {
       const b = polyBounds[i];
-      if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ && pointInPolygon(x, z, b.poly)) {
-        return true;
+      if (x >= b.minX && x <= b.maxX && z >= b.minZ && z <= b.maxZ) {
+        const band = Math.max(0, Math.min(b.bandCount - 1, Math.floor((z - b.padMinZ) * b.invBandH)));
+        const start = b.bandStart[band];
+        const end = b.bandStart[band + 1];
+        let inside = false;
+        for (let k = start; k < end; k++) {
+          const e = b.bandEdges[k];
+          const xi = b.ex0[e];
+          const zi = b.ez0[e];
+          const xj = b.ex1[e];
+          const zj = b.ez1[e];
+          if (zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi + 1e-9) + xi) {
+            inside = !inside;
+          }
+        }
+        if (inside) return true;
       }
     }
     return false;
