@@ -32,7 +32,7 @@
   "devDependencies": {
     "@astrojs/vue": "^7.1.7",
     "@iconify/json": "^2.2.572",
-    "@oxlint/plugins": "1.98.0",
+    "@oxlint/plugins": "1.99.0",
     "@resvg/resvg-js": "^2.6.2",
     "@types/three": "^0.188.0",
     "oxfmt": "^0.83.0",
