@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import sharp from 'sharp';
 import {
@@ -159,5 +162,34 @@ void test('social card SVG builder escapes XML and renderer produces 1200x630 li
     assert.equal(meta.width, 1200);
     assert.equal(meta.height, 630);
     assert.equal(meta.format, 'jpeg');
+  }
+});
+
+void test('renderSocialCardJpeg reuses disk cache entries and invalidates when spec changes', async () => {
+  const cacheDir = await mkdtemp(path.join(tmpdir(), 'fuvp-social-cache-'));
+  try {
+    const spec = getStaticSocialCardSpec('home');
+    const first = await renderSocialCardJpeg(spec, { cacheDir });
+    const firstMeta = await sharp(first).metadata();
+    assert.equal(firstMeta.width, 1200);
+    assert.equal(firstMeta.height, 630);
+    assert.equal(firstMeta.format, 'jpeg');
+
+    const filesAfterFirst = await readdir(cacheDir);
+    assert.equal(filesAfterFirst.length, 1);
+    assert.ok(filesAfterFirst[0].endsWith('.jpg'));
+
+    const second = await renderSocialCardJpeg(spec, { cacheDir });
+    assert.equal(Buffer.compare(first, second), 0);
+    const filesAfterSecond = await readdir(cacheDir);
+    assert.equal(filesAfterSecond.length, 1);
+
+    const modifiedSpec = { ...spec, headline: `${spec.headline} Updated` };
+    const third = await renderSocialCardJpeg(modifiedSpec, { cacheDir });
+    assert.notEqual(Buffer.compare(first, third), 0);
+    const filesAfterThird = await readdir(cacheDir);
+    assert.equal(filesAfterThird.length, 2);
+  } finally {
+    await rm(cacheDir, { recursive: true, force: true });
   }
 });

@@ -1,4 +1,4 @@
-import { defineConfig, envField, fontProviders } from 'astro/config';
+import { defineConfig, envField, fontProviders, sharpImageService } from 'astro/config';
 import mdx from '@astrojs/mdx';
 import vue from '@astrojs/vue';
 import Icons from 'unplugin-icons/vite';
@@ -9,6 +9,13 @@ import sitemap from '@astrojs/sitemap';
 export default defineConfig({
   site: 'https://fuvp.org',
   //trailingSlash: 'always',
+  image: {
+    service: sharpImageService({
+      avif: {
+        effort: 2,
+      },
+    }),
+  },
   fonts: [
     {
       provider: fontProviders.local(),

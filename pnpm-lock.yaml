@@ -225,9 +225,15 @@ importers:
       '@astrojs/vue':
         specifier: ^7.1.7
         version: 7.1.7(@types/node@26.6.12)(astro@7.5.2(@types/node@26.6.12)(yaml@2.9.1))(vue@3.5.48(typescript@7.1.2))(yaml@2.9.1)
-      '@iconify/json':
-        specifier: ^2.2.572
-        version: 2.2.572
+      '@iconify-json/heroicons':
+        specifier: ^1.2.3
+        version: 1.2.3
+      '@iconify-json/lucide':
+        specifier: ^1.2.169
+        version: 1.2.169
+      '@iconify-json/mdi':
+        specifier: ^1.2.3
+        version: 1.2.3
       '@oxlint/plugins':
         specifier: 1.99.0
         version: 1.99.0
@@ -621,8 +627,14 @@ packages:
   '@fontsource-variable/playfair-display@5.3.1':
     resolution: {integrity: sha512-mdMgIReoDsChVlJ+HMEVLtSV0TdeMA0mCQxmMuBZhPQvJ2Cz92swOUx7L+f7tgZBj+iJF51auwTsAoItvL+ehw==}
 
-  '@iconify/json@2.2.572':
-    resolution: {integrity: sha512-7AR72bTO+oTww6Zjjx3+AhGNMUWSfC7a3BhWCKFKb+Ib3YRPP/TTadfDeqpbKklt32jcbVZu+jVz108UuP7/pg==}
+  '@iconify-json/heroicons@1.2.3':
+    resolution: {integrity: sha512-n+vmCEgTesRsOpp5AB5ILB6srsgsYK+bieoQBNlafvoEhjVXLq8nIGN4B0v/s4DUfa0dOrjwE/cKJgIKdJXOEg==}
+
+  '@iconify-json/lucide@1.2.169':
+    resolution: {integrity: sha512-GnhLzCgHttslo1V6BpHHDVh12jlEoG0xkpSxrCjMU4k3iJBBeWrOudNNgc6xmfDZ3NDc8LSy2kOrsGmwNgI9TQ==}
+
+  '@iconify-json/mdi@1.2.3':
+    resolution: {integrity: sha512-O3cLwbDOK7NNDf2ihaQOH5F9JglnulNDFV7WprU2dSoZu3h3cWH//h74uQAB87brHmvFVxIOkuBX2sZSzYhScg==}
 
   '@iconify/types@2.0.0':
     resolution: {integrity: sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg==}
@@ -3330,10 +3342,17 @@ snapshots:
 
   '@fontsource-variable/playfair-display@5.3.1': {}
 
-  '@iconify/json@2.2.572':
+  '@iconify-json/heroicons@1.2.3':
     dependencies:
       '@iconify/types': 2.0.0
-      pathe: 2.0.3
+
+  '@iconify-json/lucide@1.2.169':
+    dependencies:
+      '@iconify/types': 2.0.0
+
+  '@iconify-json/mdi@1.2.3':
+    dependencies:
+      '@iconify/types': 2.0.0
 
   '@iconify/types@2.0.0': {}
 

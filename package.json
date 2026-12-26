@@ -31,7 +31,9 @@
   },
   "devDependencies": {
     "@astrojs/vue": "^7.1.7",
-    "@iconify/json": "^2.2.572",
+    "@iconify-json/heroicons": "^1.2.3",
+    "@iconify-json/lucide": "^1.2.169",
+    "@iconify-json/mdi": "^1.2.3",
     "@oxlint/plugins": "1.99.0",
     "@resvg/resvg-js": "^2.6.2",
     "@types/three": "^0.188.0",
