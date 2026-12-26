@@ -153,6 +153,8 @@ export function buildLandmarks(
 ): LandmarksHandle {
   const deferHouses = options?.deferHouses ?? false;
   const initialCamera = options?.initialCamera;
+  const reduceMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const waterTimeUniform = { value: 0 };
   const group = new THREE.Group();
   const surface = new SurfaceBatch();
   const roadPaths = buildStreets(osm, sampler, surface);
@@ -1405,14 +1407,80 @@ export function buildLandmarks(
   waterGeo.rotateX(-Math.PI / 2);
   const waterMat = new THREE.MeshStandardMaterial({
     color: 0x2f7d99,
-    emissive: 0x133240,
-    emissiveIntensity: 0.32,
-    roughness: 0.2,
-    metalness: 0.32,
-    flatShading: true,
+    emissive: 0x102c38,
+    emissiveIntensity: 0.25,
+    roughness: 0.16,
+    metalness: 0.28,
     transparent: true,
   });
+  waterMat.onBeforeCompile = (shader) => {
+    shader.uniforms.uTime = waterTimeUniform;
+    shader.uniforms.uSunDir = { value: new THREE.Vector3(0.55, 0.45, 0.45).normalize() };
+    shader.uniforms.uSkyZenith = { value: new THREE.Color('#6eaee0') };
+    shader.uniforms.uSkyHorizon = { value: new THREE.Color('#d8ecfa') };
+    shader.uniforms.uDeepColor = { value: new THREE.Color('#237b9c') };
+    shader.uniforms.uShallowColor = { value: new THREE.Color('#47b2c4') };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+varying vec2 vPondPos;
+varying vec3 vWaterWorldPos;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+vPondPos = position.xz;
+vWaterWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uTime;
+uniform vec3 uSunDir;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform vec3 uDeepColor;
+uniform vec3 uShallowColor;
+varying vec2 vPondPos;
+varying vec3 vWaterWorldPos;`,
+      )
+      .replace(
+        '#include <opaque_fragment>',
+        `float t = uTime;
+vec2 p = vPondPos;
+float w1 = sin(dot(p, vec2(0.85, 0.52)) + t * 1.45);
+float w2 = sin(dot(p, vec2(-0.62, 0.94)) - t * 1.15);
+float w3 = sin(dot(p, vec2(0.28, -1.35)) + t * 1.85);
+vec2 grad =
+  cos(dot(p, vec2(0.85, 0.52)) + t * 1.45) * vec2(0.85, 0.52) * 0.036 +
+  cos(dot(p, vec2(-0.62, 0.94)) - t * 1.15) * vec2(-0.62, 0.94) * 0.028 +
+  cos(dot(p, vec2(0.28, -1.35)) + t * 1.85) * vec2(0.28, -1.35) * 0.018;
+vec3 waterN = normalize(vec3(-grad.x, 1.0, -grad.y));
+vec3 viewW = normalize(cameraPosition - vWaterWorldPos);
+float ndv = clamp(dot(waterN, viewW), 0.0, 1.0);
+float fresnel = 0.04 + 0.96 * pow(1.0 - ndv, 4.0);
+vec3 reflDir = reflect(-viewW, waterN);
+vec3 skyRefl = mix(uSkyHorizon, uSkyZenith, smoothstep(0.0, 0.65, max(reflDir.y, 0.0)));
+vec3 halfVec = normalize(uSunDir + viewW);
+float spec = pow(max(dot(waterN, halfVec), 0.0), 96.0);
+float shimmer = pow(max(dot(waterN, halfVec), 0.0), 18.0) * 0.14;
+float edgeDist = length(p * vec2(1.0 / 17.5, 1.0 / 13.5));
+float shallow = smoothstep(0.45, 1.02, edgeDist);
+float rippleTone = (w1 + w2 + w3) * 0.025;
+vec3 baseWater = mix(uDeepColor, uShallowColor, shallow) + vec3(0.02, 0.04, 0.05) * rippleTone;
+vec3 waterCol = mix(outgoingLight * 0.45 + baseWater * 0.65, skyRefl, clamp(fresnel * 0.55, 0.06, 0.52));
+waterCol += vec3(1.0, 0.95, 0.82) * (spec * 1.35 + shimmer);
+outgoingLight = waterCol;
+#include <opaque_fragment>`,
+      );
+  };
+  waterMat.customProgramCacheKey = () => 'ute-pond-water';
   const waterMesh = new THREE.Mesh(waterGeo, waterMat);
+  waterMesh.name = 'vindicator-pond-water';
   waterMesh.position.set(pondCx, sampler.getHeight(pondCx, pondCz) + 1.08, pondCz);
   waterMesh.receiveShadow = true;
   group.add(waterMesh);
@@ -2706,6 +2774,9 @@ export function buildLandmarks(
     hydrateHouses,
     flushAllHouses,
     updateBuild,
+    updateLive(_dt, elapsed) {
+      if (!reduceMotion) waterTimeUniform.value = elapsed;
+    },
     setWireframeOnly(only) {
       group.visible = !only;
     },

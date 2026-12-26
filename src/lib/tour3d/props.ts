@@ -406,10 +406,46 @@ function trailIndex(trails: Array<{ points: THREE.Vector3[] }>, parking: Parking
   };
 }
 
-function lightFoliage(shader: THREE.WebGLProgramParametersWithUniforms): void {
-  shader.fragmentShader = shader.fragmentShader.replace(
-    '#include <opaque_fragment>',
-    `
+function createFoliageShader(windTime: { value: number }, windStrength: number, bendStart: number, bendEnd: number, windSpeed: number): (shader: THREE.WebGLProgramParametersWithUniforms) => void {
+  return (shader: THREE.WebGLProgramParametersWithUniforms): void => {
+    shader.uniforms.uWindTime = windTime;
+    shader.uniforms.uWindStrength = { value: windStrength };
+    shader.uniforms.uBendStart = { value: bendStart };
+    shader.uniforms.uBendEnd = { value: bendEnd };
+    shader.uniforms.uWindSpeed = { value: windSpeed };
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        `#include <common>
+uniform float uWindTime;
+uniform float uWindStrength;
+uniform float uBendStart;
+uniform float uBendEnd;
+uniform float uWindSpeed;`,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+#ifdef USE_INSTANCING
+  vec2 windPos = instanceMatrix[3].xz;
+  float windT = uWindTime * uWindSpeed;
+  float gust = sin(windPos.x * 0.014 + windPos.y * 0.009 + windT * 1.15)
+             + 0.45 * sin(windPos.x * 0.037 - windPos.y * 0.029 + windT * 2.1);
+  float bend = smoothstep(uBendStart, uBendEnd, position.y);
+  vec2 axisX = instanceMatrix[0].xz;
+  vec2 axisZ = instanceMatrix[2].xz;
+  float sx = max(length(axisX), 0.0001);
+  float sz = max(length(axisZ), 0.0001);
+  vec2 worldWind = vec2(0.86, 0.51) * (gust * uWindStrength * bend);
+  transformed.x += dot(worldWind, axisX / sx);
+  transformed.z += dot(worldWind, axisZ / sz);
+#endif`,
+      );
+
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `
       vec3 sunDir = mat3(viewMatrix) * normalize(vec3(0.65, 0.55, 0.52));
       vec3 rimDir = mat3(viewMatrix) * normalize(vec3(-0.72, 0.35, -0.58));
       vec3 V = normalize(vViewPosition);
@@ -419,7 +455,8 @@ function lightFoliage(shader: THREE.WebGLProgramParametersWithUniforms): void {
       outgoingLight += vec3(0.42, 0.34, 0.16) * edge * max(dot(normal, rimDir), 0.0);
       #include <opaque_fragment>
     `,
-  );
+    );
+  };
 }
 
 interface Placement {
@@ -455,16 +492,23 @@ export function buildProps(
 
   const batches: Array<{ mesh: THREE.InstancedMesh; items: Placement[]; states: Uint8Array }> = [];
   const colTmp = new THREE.Color();
+  const reduceMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const windTimeUniform = { value: 0 };
   const foliageMat = lowPower ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9 });
   if (!lowPower) {
-    foliageMat.onBeforeCompile = lightFoliage;
-    foliageMat.customProgramCacheKey = () => 'ute-foliage';
+    foliageMat.onBeforeCompile = createFoliageShader(windTimeUniform, 0.015, 0.22, 0.98, 1.0);
+    foliageMat.customProgramCacheKey = () => 'ute-foliage-sway';
+  }
+  const meadowMat = lowPower ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88 });
+  if (!lowPower) {
+    meadowMat.onBeforeCompile = createFoliageShader(windTimeUniform, 0.075, 0.05, 1.85, 1.45);
+    meadowMat.customProgramCacheKey = () => 'ute-meadow-sway';
   }
   const matteVertexMat = lowPower ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial({ vertexColors: true });
 
   function batch(name: string, geometry: THREE.BufferGeometry, items: Placement[], palette?: string[]): void {
     if (!items.length) return;
-    const material = palette === pine || palette === sage || palette === broadleaf ? foliageMat : matteVertexMat;
+    const material = name.startsWith('Meadow') ? meadowMat : palette === pine || palette === sage || palette === broadleaf ? foliageMat : matteVertexMat;
     const mesh = new THREE.InstancedMesh(geometry, material, items.length);
     mesh.name = name;
     const isSubTexelShadow = name === 'Ponderosa trunks' || name.startsWith('Scrub') || name.startsWith('Meadow');
@@ -799,6 +843,9 @@ export function buildProps(
     updateBuild,
     updateLive(_dt, elapsed) {
       cloudMesh.position.set(390 * Math.sin(elapsed * 0.003), 0, 120 * Math.sin(elapsed * 0.004));
+      if (!reduceMotion) {
+        windTimeUniform.value = elapsed;
+      }
     },
     setWireframeOnly(only) {
       group.visible = !only;

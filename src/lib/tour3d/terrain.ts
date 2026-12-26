@@ -445,6 +445,7 @@ diffuseColor.rgb *= 1.0 - shade * vec3(0.43, 0.37, 0.29);`,
     }
     shader.uniforms.uReveal = revealUniform;
     shader.uniforms.uWireThickness = { value: wireThickness };
+    shader.uniforms.uSunDir = { value: new THREE.Vector3(0.55, 0.45, 0.45).normalize() };
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -453,13 +454,15 @@ diffuseColor.rgb *= 1.0 - shade * vec3(0.43, 0.37, 0.29);`,
 attribute vec3 aBarycentric;
 attribute float aFacetReveal;
 varying vec3 vBarycentric;
-varying float vFacetReveal;`,
+varying float vFacetReveal;
+varying vec3 vTerrainWorldPos;`,
       )
       .replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
 vBarycentric = aBarycentric;
-vFacetReveal = aFacetReveal;`,
+vFacetReveal = aFacetReveal;
+vTerrainWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`,
       );
 
     shader.fragmentShader = shader.fragmentShader
@@ -468,9 +471,12 @@ vFacetReveal = aFacetReveal;`,
         `#include <common>
 uniform float uReveal;
 uniform float uWireThickness;
+uniform vec3 uSunDir;
 varying vec3 vBarycentric;
-varying float vFacetReveal;`,
+varying float vFacetReveal;
+varying vec3 vTerrainWorldPos;`,
       )
+      .replace('#include <fog_fragment>', '// Height-based aerial haze is applied after cel/rim shading below.')
       .replace(
         '#include <dithering_fragment>',
         `#include <dithering_fragment>
@@ -480,6 +486,30 @@ float litLuma = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114));
 float celBand = smoothstep(0.50, 0.68, litLuma);
 gl_FragColor.rgb += gl_FragColor.rgb * celBand * 0.09;
 gl_FragColor.rgb += vec3(1.0, 0.93, 0.78) * fresnelRim * 0.11;
+
+vec3 toFrag = vTerrainWorldPos - cameraPosition;
+float hazeDist = length(toFrag);
+vec3 rayDir = toFrag / max(hazeDist, 0.001);
+float startDist = 3200.0;
+float effDist = max(0.0, hazeDist - startDist);
+float baseY = 90.0;
+float falloff = 0.00085;
+float yStart = max(0.0, cameraPosition.y + rayDir.y * min(hazeDist, startDist) - baseY);
+float yEnd = max(0.0, vTerrainWorldPos.y - baseY);
+float dyHaze = yEnd - yStart;
+float avgHeightDensity = abs(dyHaze) > 1.0
+  ? (exp(-falloff * yStart) - exp(-falloff * yEnd)) / (falloff * dyHaze)
+  : exp(-falloff * 0.5 * (yStart + yEnd));
+float farRamp = smoothstep(startDist, 6500.0, hazeDist);
+float opticalDepth = 0.000022 * effDist * avgHeightDensity;
+float hazeBlend = smoothstep(0.08, 0.50, uReveal);
+float hazeAmt = min(0.34, 1.0 - exp(-opticalDepth)) * farRamp * hazeBlend;
+float sunAmt = max(dot(rayDir, uSunDir), 0.0);
+vec3 alpineHaze = vec3(0.79, 0.88, 0.96);
+vec3 sunHaze = vec3(0.99, 0.94, 0.84);
+float warmMix = clamp(pow(sunAmt, 4.0) * 0.45 + smoothstep(0.08, -0.05, rayDir.y) * 0.28, 0.0, 0.72);
+vec3 hazeCol = mix(alpineHaze, sunHaze, warmMix);
+gl_FragColor.rgb = mix(gl_FragColor.rgb, hazeCol, hazeAmt);
 
 float revealBand = 0.14;
 float shadedT = smoothstep(vFacetReveal - revealBand * 0.35, vFacetReveal + revealBand * 0.65, uReveal);
@@ -494,6 +524,8 @@ if (shadedT < 0.999) {
   vec3 paperColor = vec3(0.985, 0.982, 0.968);
   vec3 inkColor = vec3(0.14, 0.16, 0.19);
   vec3 wireframeCol = mix(inkColor, paperColor, edgeFactor);
+  float wireFade = 1.0 - exp(-0.0000000001 * hazeDist * hazeDist);
+  wireframeCol = mix(wireframeCol, paperColor, wireFade);
 
   float waveEdge = sin(shadedT * 3.14159265) * (1.0 - edgeFactor);
   vec3 mixed = mix(wireframeCol, gl_FragColor.rgb, shadedT);
@@ -503,7 +535,7 @@ if (shadedT < 0.999) {
       );
   };
 
-  mat.customProgramCacheKey = () => `ute-terrain-reveal-${lowPower}-${isOuter}`;
+  mat.customProgramCacheKey = () => `ute-terrain-reveal-v2-${lowPower}-${isOuter}`;
   return mat;
 }
 
