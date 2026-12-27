@@ -34,8 +34,8 @@ export interface PropsHandle extends WorldLayerHandle {
   hydrateSecondaryProps(): void;
 }
 
-const pine = ['#32684f', '#447548', '#29594c', '#568345', '#3e7261'];
-const broadleaf = ['#79983e', '#96ab45', '#668b3b', '#b0b949'];
+const pine = ['#418c62', '#70a640', '#30776b', '#90b944', '#499566'];
+const broadleaf = ['#88b63b', '#bed348', '#668b3b', '#b0b949'];
 const sage = ['#67873f', '#7a9749', '#567537', '#89a152', '#6f8c43', '#8c9849'];
 const sandstone = ['#cf663b', '#dc794a', '#b9512d', '#c76c42', '#d79363', '#a8593c'];
 const paint = ['#db3435', '#2365cf', '#fff4df', '#acbdc5', '#83a886', '#efb425', '#db6527'];
@@ -161,7 +161,7 @@ function pineCrown(tiers: number, width: number, base: number, lean: number, low
   for (let i = 0; i < tiers; i++) {
     const t = i / (tiers - 1);
     const y = THREE.MathUtils.lerp(base, 0.69, t);
-    const radius = width * (1 - 0.58 * t);
+    const radius = width * (1 - 0.51 * t);
     const height = Math.min(1 - y, 0.36);
     const tier = new THREE.ConeGeometry(radius, height, 10, lowPower ? 1 : 2).translate(0, height / 2, 0);
     const pos = tier.attributes.position;
@@ -181,17 +181,17 @@ function pineCrown(tiers: number, width: number, base: number, lean: number, low
   return mergeGeometries(parts);
 }
 
-function broadleafCrown(): THREE.BufferGeometry {
+function broadleafCrown(lowPower: boolean): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   for (let i = 0; i < 5; i++) {
     const angle = i * 2.4;
     const r = i === 4 ? 0 : 0.15;
     const y = i === 4 ? 0.69 : 0.45 + i * 0.045;
-    const crown = new THREE.IcosahedronGeometry(1, 1)
-      .scale(0.2, 0.25, 0.18)
+    const crown = new THREE.SphereGeometry(1, lowPower ? 6 : 7, 4)
+      .scale(0.257, 0.265, 0.245)
       .rotateY(angle)
       .translate(r * Math.cos(angle), y, r * Math.sin(angle));
-    parts.push(shadeByHeight(crown, y - 0.22, y + 0.2, 0.46, 1.55));
+    parts.push(shadeByHeight(crown, y - 0.22, y + 0.2, 0.58, 1.73));
   }
   return mergeGeometries(parts);
 }
@@ -214,7 +214,7 @@ function meadowClump(bloom?: string): THREE.BufferGeometry {
     for (let j = 0; j < p.count; j++) p.setX(j, p.getX(j) + (p.getY(j) > 0 ? 1.25 : 0.38));
     blade.computeVertexNormals();
     paintPart(blade.toNonIndexed().rotateY(angle), i % 2 ? '#a5b358' : '#768b42');
-    if (bloom && i < 3) paintPart(new THREE.OctahedronGeometry(0.64).scale(1, 0.85, 1).translate(1.25, h, 0).rotateY(angle), bloom);
+    if (bloom && i < 3) paintPart(new THREE.SphereGeometry(0.91, 4, 2).toNonIndexed().scale(1, 0.78, 1).translate(1.25, h, 0).rotateY(angle), bloom);
   }
   return mergeGeometries(parts);
 }
@@ -511,7 +511,7 @@ export function buildProps(
     const material = name.startsWith('Meadow') ? meadowMat : palette === pine || palette === sage || palette === broadleaf ? foliageMat : matteVertexMat;
     const mesh = new THREE.InstancedMesh(geometry, material, items.length);
     mesh.name = name;
-    const isSubTexelShadow = name === 'Ponderosa trunks' || name.startsWith('Scrub') || name.startsWith('Meadow');
+    const isSubTexelShadow = name === 'Ponderosa trunks' || name === 'Yard crowns' || name.startsWith('Scrub') || name.startsWith('Meadow');
     mesh.castShadow = !isSubTexelShadow;
     mesh.receiveShadow = !isSubTexelShadow;
     mesh.frustumCulled = false;
@@ -661,14 +661,29 @@ export function buildProps(
   scatter('oak', 1550);
   scatter('rock', 660);
 
-  batch('Ponderosa trunks', shadeByHeight(new THREE.CylinderGeometry(0.026, 0.055, 0.42, 7).translate(0, 0.17, 0), 0, 0.26, 0.65, 1.18), trees, ['#69432b']);
+  // Fill open yards with small round trees. Keep this pass independent of park placement.
+  const yardRng = createRng(309);
+  const yards: Placement[] = [];
+  for (const building of buildings) {
+    const theta = yardRng() * Math.PI * 2;
+    const x = building.cx + 16 * Math.cos(theta);
+    const z = building.cz + 16 * Math.sin(theta);
+    if (x < -1500 || x > 1930 || z < -1450 || z > 1110 || blocked(x, z) || sampler.isInsidePark(x, z) || overlapsAnyProp(x, z, 4, 'oak')) continue;
+    if (avoidBoxes.some((b) => x > b.minX - 5 && x < b.maxX + 5 && z > b.minZ - 5 && z < b.maxZ + 5)) continue;
+    const h = 9 + yardRng() * 6;
+    yards.push({ x, z, y: sampler.getHeight(x, z), angle: theta, size: new THREE.Vector3(h, h, h), startAt: 0.48 + yardRng() * 0.24, height: 120, tint: yardRng() });
+    addPropObstacle(x, z, 4, 'pine');
+  }
+  const canopy = new THREE.SphereGeometry(1, 6, lowPower ? 3 : 4).scale(0.35, 0.39, 0.35).translate(0, 0.58, 0);
+  batch('Yard crowns', shadeByHeight(canopy, 0.18, 0.95, 0.5, 1.75), yards, broadleaf);
+  batch('Ponderosa trunks', shadeByHeight(new THREE.CylinderGeometry(0.026, 0.055, 0.42, 6, 1, true).translate(0, 0.17, 0), 0, 0.26, 0.65, 1.18), trees.concat(yards), ['#69432b']);
 
-  const crowns = [pineCrown(4, 0.285, 0.21, 0.02, lowPower), pineCrown(3, 0.245, 0.35, -0.055, lowPower), pineCrown(5, 0.215, 0.15, 0, lowPower), broadleafCrown()];
+  const crowns = [pineCrown(4, 0.34, 0.21, 0.02, lowPower), pineCrown(3, 0.31, 0.28, -0.055, lowPower), pineCrown(5, 0.28, 0.15, 0, lowPower), broadleafCrown(lowPower)];
   const stands: Placement[][] = crowns.map(() => []);
   for (const tree of trees) {
     // Cluster the rounder crowns in groves without consuming the placement RNG.
     const grove = Math.sin(tree.x / 48) + Math.cos(tree.z / 37);
-    const variant = grove > 1.12 ? 3 : Math.floor((tree.angle * 3) / (2 * Math.PI));
+    const variant = grove > 0.18 ? 3 : Math.floor((tree.angle * 3) / (2 * Math.PI));
     stands[variant].push(tree);
   }
   crowns.forEach((crown, i) => batch(i === 3 ? 'Broadleaf crowns' : `Ponderosa crowns ${i + 1}`, crown, stands[i], i === 3 ? broadleaf : pine));
@@ -731,19 +746,19 @@ export function buildProps(
     secondaryReady = true;
     // Scatter small drifts together, sampling the actual faceted surface under each plant.
     const meadowRng = createRng(719);
-    const blooms = [undefined, '#ffca36', '#a896fa', '#fff1cc'];
+    const blooms = [undefined, '#ffc529', '#9474ff', '#fff1cc', '#ff6981'];
     const patches: Placement[][] = blooms.map(() => []);
     for (let i = 0; i < (lowPower ? 2600 : 4200); i++) {
       const cx = meadowRng() * 3450 - 1510;
       const cz = meadowRng() * 2580 - 1460;
       if (!sampler.isInsidePark(cx, cz) || sampler.getSlope(cx, cz) > 0.4 || avoidBoxes.some((b) => cx > b.minX - 16 && cx < b.maxX + 16 && cz > b.minZ - 16 && cz < b.maxZ + 16)) continue;
-      const variant = meadowRng() < 0.55 ? 0 : 1 + Math.floor(meadowRng() * 3);
+      const variant = meadowRng() < 0.32 ? 0 : 1 + Math.floor(meadowRng() * (blooms.length - 1));
       for (let j = 0; j < 5; j++) {
         const x = cx + meadowRng() * 22 - 11;
         const z = cz + meadowRng() * 14 - 7;
         if (blocked(x, z) || overlapsAnyProp(x, z, 1, 'oak') || !sampler.isInsidePark(x, z)) continue;
         const scale = 0.7 + meadowRng() * 0.92;
-        patches[j % 2 ? 0 : variant].push({
+        patches[j === 1 ? 0 : variant].push({
           x,
           y: sampler.getHeight(x, z),
           z,

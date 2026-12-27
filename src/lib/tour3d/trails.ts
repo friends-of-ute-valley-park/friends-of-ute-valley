@@ -836,119 +836,50 @@ function createTrailheadBadgeTexture(title: string): THREE.CanvasTexture {
   return tex;
 }
 
+function badgeTexture(canvas: HTMLCanvasElement): THREE.CanvasTexture {
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  return texture;
+}
+
+function badgePaper(ctx: CanvasRenderingContext2D, width: number, y: number, height: number): void {
+  ctx.save();
+  ctx.shadowColor = 'rgba(42, 29, 48, 0.42)';
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetY = 8;
+  ctx.beginPath();
+  ctx.roundRect(-width / 2, y, width, height, height / 2);
+  ctx.fillStyle = '#fffef8';
+  ctx.fill();
+  ctx.restore();
+}
+
 function createMiniTrailBadgeTexture(title: string, badgeLabel: string, accentHex: string, isLandmark = false): THREE.CanvasTexture {
-  const W = 440;
-  const H = 300;
   const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
+  canvas.width = 512;
+  canvas.height = 224;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Unable to acquire 2D context for trail badge');
-  ctx.clearRect(0, 0, W, H);
-
-  const cx = W / 2;
-
-  ctx.save();
-  ctx.shadowColor = 'rgba(20, 24, 20, 0.30)';
-  ctx.shadowBlur = 14;
-  ctx.shadowOffsetY = 6;
-  drawPoly(
-    ctx,
-    [
-      [cx - 28, 224],
-      [cx, H - 14],
-      [cx, 224],
-    ],
-    accentHex,
-  );
-  drawPoly(
-    ctx,
-    [
-      [cx, 224],
-      [cx, H - 14],
-      [cx + 28, 224],
-    ],
-    '#2f3a32',
-  );
-
-  const outer: Array<[number, number]> = [
-    [52, 24],
-    [W - 52, 24],
-    [W - 18, 66],
-    [W - 18, 192],
-    [W - 52, 232],
-    [52, 232],
-    [18, 192],
-    [18, 66],
-  ];
-  drawPoly(ctx, outer, accentHex, '#2a332d');
-  ctx.restore();
-
-  const wood: Array<[number, number]> = [
-    [60, 36],
-    [W - 60, 36],
-    [W - 30, 72],
-    [W - 30, 184],
-    [W - 60, 218],
-    [60, 218],
-    [30, 184],
-    [30, 72],
-  ];
-  drawPoly(ctx, wood, '#b97c43');
-
-  const face: Array<[number, number]> = [
-    [68, 46],
-    [W - 68, 46],
-    [W - 40, 78],
-    [W - 40, 176],
-    [W - 68, 208],
-    [68, 208],
-    [40, 176],
-    [40, 78],
-  ];
-  drawPoly(ctx, face, '#fbf5e6');
-  drawPoly(
-    ctx,
-    [
-      [68, 46],
-      [W - 68, 46],
-      [W - 46, 98],
-      [46, 98],
-    ],
-    'rgba(210, 188, 140, 0.25)',
-  );
-
-  ctx.font = '800 22px ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  const pillText = isLandmark ? `★ ${badgeLabel.toUpperCase()}` : badgeLabel.toUpperCase();
-  const pillW = Math.min(280, ctx.measureText(pillText).width + 38);
-  const pillX = cx - pillW / 2;
-  ctx.fillStyle = accentHex;
-  ctx.beginPath();
-  ctx.roundRect(pillX, 62, pillW, 38, 19);
-  ctx.fill();
-  ctx.fillStyle = '#fffdf7';
+  ctx.translate(256, 0);
+  ctx.font = '800 52px system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(pillText, cx, 82);
-
-  let fontSize = 38;
-  ctx.font = `800 ${fontSize}px ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-  while (ctx.measureText(title).width > 330 && fontSize > 22) {
-    fontSize -= 2;
-    ctx.font = `800 ${fontSize}px ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif`;
-  }
-  ctx.fillStyle = '#24292d';
-  ctx.fillText(title, cx, 144);
-
-  ctx.font = '800 22px ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-  ctx.fillStyle = '#564734';
-  ctx.fillText('Tap for info', cx, 186);
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  tex.needsUpdate = true;
-  return tex;
+  ctx.fillStyle = accentHex;
+  ctx.fill(new Path2D('M-32 156 L0 213 L32 156 Z'));
+  badgePaper(ctx, Math.min(480, Math.max(260, ctx.measureText(title).width + 62)), 45, 127);
+  ctx.fillStyle = '#202d30';
+  ctx.fillText(title, 0, 117, 432);
+  ctx.font = '800 31px system-ui, sans-serif';
+  const label = isLandmark ? '★ ' + badgeLabel : badgeLabel;
+  const width = ctx.measureText(label).width + 48;
+  ctx.fillStyle = accentHex;
+  ctx.beginPath();
+  ctx.roundRect(-width / 2, 8, width, 56, 28);
+  ctx.fill();
+  ctx.fillStyle = '#fff';
+  ctx.fillText(label, 0, 37);
+  return badgeTexture(canvas);
 }
 
 interface ClosestHit2D {
@@ -1683,6 +1614,7 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
 
     const sprite = new THREE.Sprite(
       new THREE.SpriteMaterial({
+        toneMapped: false,
         map: deferBadges ? null : createMiniTrailBadgeTexture(info.title, badgeLabel, accentHex, isLandmark),
         transparent: true,
         depthTest: true,
@@ -1702,8 +1634,8 @@ export function buildTrails(trailsData: TrailFeatureCollection, trailheads: Trai
         z: info.z,
       });
     }
-    const baseW = isLandmark ? 78 : 70;
-    const baseH = isLandmark ? 53 : 48;
+    const baseW = isLandmark ? 95 : 88;
+    const baseH = baseW * (224 / 512);
     const baseY = isLandmark ? 22 : 16;
     // Pivot directly at bottom pointer tip so the vertical stem meets the tip with zero parallax offset!
     sprite.center.set(0.5, 0.05);

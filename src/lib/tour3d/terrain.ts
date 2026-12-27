@@ -14,6 +14,7 @@ export interface TerrainHandle extends WorldLayerHandle {
 
 export interface TerrainBuildOptions {
   lowPower?: boolean;
+  lowResShadows?: boolean;
 }
 
 export interface DeferredTerrainBuildOptions extends TerrainBuildOptions {
@@ -47,25 +48,25 @@ interface BuiltFacetTerrain {
 }
 
 // Hoisted palette constants & scratch colors (eliminates ~900,000 Color allocations during boot!)
-const FOOTHILLS_GOLD = new THREE.Color('#c5b672');
-const SUNLIT_SALMON = new THREE.Color('#d4895e');
-const WARM_SIENNA = new THREE.Color('#b46646');
-const SAGE_MOUNTAIN = new THREE.Color('#8a9888');
-const DISTANT_ALPINE = new THREE.Color('#8c9aa6');
+const FOOTHILLS_GOLD = new THREE.Color('#98bc98');
+const SUNLIT_SALMON = new THREE.Color('#d5a289');
+const WARM_SIENNA = new THREE.Color('#b67e78');
+const SAGE_MOUNTAIN = new THREE.Color('#819cac');
+const DISTANT_ALPINE = new THREE.Color('#738db2');
 const PIKES_GRANITE = new THREE.Color('#b59894');
 const ALPINE_SNOW = new THREE.Color('#f2f6fa');
 
-const SUNLIT_MEADOW = new THREE.Color('#c6b668');
-const SUMMER_GRASS = new THREE.Color('#92ad66');
-const SAGE_SCRUB = new THREE.Color('#748d46');
-const PINE_FLOOR = new THREE.Color('#4a6636');
-const COLORADO_RED_ROCK = new THREE.Color('#d57348');
-const DEEP_SANDSTONE = new THREE.Color('#ae5539');
-const BUFF_SANDSTONE = new THREE.Color('#db7c4a');
-const URBAN_GROUND = new THREE.Color('#beb98c');
-const URBAN_GRASS = new THREE.Color('#a4ae70');
-const URBAN_SCRUB = new THREE.Color('#869762');
-const PARK_TURF = new THREE.Color('#87a465');
+const SUNLIT_MEADOW = new THREE.Color('#d5df6f');
+const SUMMER_GRASS = new THREE.Color('#9fd847');
+const SAGE_SCRUB = new THREE.Color('#7ab74b');
+const PINE_FLOOR = new THREE.Color('#438761');
+const COLORADO_RED_ROCK = new THREE.Color('#eb9165');
+const DEEP_SANDSTONE = new THREE.Color('#d67556');
+const BUFF_SANDSTONE = new THREE.Color('#ffaf6c');
+const URBAN_GROUND = new THREE.Color('#abcd78');
+const URBAN_GRASS = new THREE.Color('#92c95e');
+const URBAN_SCRUB = new THREE.Color('#73af65');
+const PARK_TURF = new THREE.Color('#83c55d');
 
 const SCRATCH_A = new THREE.Color();
 const SCRATCH_B = new THREE.Color();
@@ -149,8 +150,7 @@ function computeFacetColor(cx: number, cz: number, y: number, slope: number, ny:
       out.lerp(SCRATCH_A, rockT);
     }
   } else {
-    // Gently softened neighborhood ground (50% back toward warm foothills tones while still framing the park)
-    out.lerp(URBAN_GRASS, 0.33);
+    out.lerp(URBAN_GRASS, smoothNoise2D(cx / 65, cz / 65));
     if (lc.canopy > 0.24) {
       out.lerp(URBAN_SCRUB, Math.min(0.5, lc.canopy * 0.68));
     }
@@ -313,7 +313,7 @@ function buildFacetedTerrainGeometry(opts: FacetMeshOptions): BuiltFacetTerrain 
   return built;
 }
 
-// Keep separate triangle corners for the wireframe reveal, but share half of
+// Keep separate triangle corners for the wireframe reveal, but share all of
 // each corner's lighting and color with its neighbors on the elevation grid.
 function softenFacets({ corners, gridSize }: BuiltFacetTerrain, values: THREE.TypedArray): void {
   const sum = new Float32Array(gridSize * 3);
@@ -327,7 +327,7 @@ function softenFacets({ corners, gridSize }: BuiltFacetTerrain, values: THREE.Ty
     const vertex = corners[i];
     for (let k = 0; k < 3; k++) {
       const index = i * 3 + k;
-      values[index] = (values[index] + sum[vertex * 3 + k] / count[vertex]) * 0.5;
+      values[index] = sum[vertex * 3 + k] / count[vertex];
     }
   }
 }
@@ -383,16 +383,21 @@ type GroundProp = { x: number; z: number; r: number };
 
 // Bake soft contact shadows in map coordinates so they follow every terrain facet,
 // including on devices where the sun's shadow map is disabled.
-function groundShade(props: GroundProp[]): THREE.DataTexture {
-  const size = 2048;
+function groundShade(props: GroundProp[], size: number): THREE.DataTexture {
+  // Both resolutions cover the same 4096 m square as vGroundUv.
+  const scale = size / 4096;
   const pixels = new Uint8Array(size * size);
   for (const { x, z, r } of props) {
-    const cx = size / 2 + x / 2;
-    const cz = size / 2 + z / 2;
-    const radius = 0.65 + r * 0.76;
-    for (let row = Math.ceil(cz - radius); row <= cz + radius; row++) {
-      for (let col = Math.ceil(cx - radius); col <= cx + radius; col++) {
-        const d2 = ((row - cz) ** 2 + (col - cx) ** 2) / (radius * radius);
+    const cx = size / 2 + x * scale;
+    const cz = size / 2 + z * scale;
+    const radius = (1.7 + r * 1.94) * scale;
+    if (cx + radius < 0 || cx - radius >= size || cz + radius < 0 || cz - radius >= size) continue;
+    const invR2 = 1 / (radius * radius);
+    const left = Math.max(0, Math.ceil(cx - radius));
+    const right = Math.min(size - 1, Math.floor(cx + radius));
+    for (let row = Math.max(0, Math.ceil(cz - radius)); row < size && row <= cz + radius; row++) {
+      for (let col = left; col <= right; col++) {
+        const d2 = ((row - cz) ** 2 + (col - cx) ** 2) * invR2;
         if (d2 >= 1) continue;
         const idx = row * size + col;
         pixels[idx] = Math.max(pixels[idx], 255 * (1 - d2) ** 2);
@@ -440,7 +445,7 @@ vGroundUv = position.xz / 4096.0 + 0.5;`,
           '#include <color_fragment>',
           `#include <color_fragment>
 float shade = texture2D(uGroundShade, vGroundUv).r * smoothstep(0.65, 1.0, uReveal);
-diffuseColor.rgb *= 1.0 - shade * vec3(0.43, 0.37, 0.29);`,
+diffuseColor.rgb *= 1.0 - shade * vec3(0.57, 0.51, 0.35);`,
         );
     }
     shader.uniforms.uReveal = revealUniform;
@@ -490,7 +495,7 @@ gl_FragColor.rgb += vec3(1.0, 0.93, 0.78) * fresnelRim * 0.11;
 vec3 toFrag = vTerrainWorldPos - cameraPosition;
 float hazeDist = length(toFrag);
 vec3 rayDir = toFrag / max(hazeDist, 0.001);
-float startDist = 3200.0;
+float startDist = 1800.0;
 float effDist = max(0.0, hazeDist - startDist);
 float baseY = 90.0;
 float falloff = 0.00085;
@@ -501,9 +506,9 @@ float avgHeightDensity = abs(dyHaze) > 1.0
   ? (exp(-falloff * yStart) - exp(-falloff * yEnd)) / (falloff * dyHaze)
   : exp(-falloff * 0.5 * (yStart + yEnd));
 float farRamp = smoothstep(startDist, 6500.0, hazeDist);
-float opticalDepth = 0.000022 * effDist * avgHeightDensity;
+float opticalDepth = 0.000055 * effDist * avgHeightDensity;
 float hazeBlend = smoothstep(0.08, 0.50, uReveal);
-float hazeAmt = min(0.34, 1.0 - exp(-opticalDepth)) * farRamp * hazeBlend;
+float hazeAmt = min(0.52, 1.0 - exp(-opticalDepth)) * farRamp * hazeBlend;
 float sunAmt = max(dot(rayDir, uSunDir), 0.0);
 vec3 alpineHaze = vec3(0.79, 0.88, 0.96);
 vec3 sunHaze = vec3(0.99, 0.94, 0.84);
@@ -716,7 +721,7 @@ export function buildTerrain(sampler: TerrainSampler | ElevationSampler, options
     group,
     getSurfaceHeight,
     shadeGround(props) {
-      shade.value = groundShade(props);
+      shade.value = groundShade(props, lowPower || options?.lowResShadows ? 1024 : 2048);
     },
     hydrateInnerColors,
     hydrateOuterColors,

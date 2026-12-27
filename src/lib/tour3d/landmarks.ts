@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries, toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computeDropStateInto, createRng, DropPhase, pointInPolygon } from './projection';
 import { alignSurfaces, drape, resolveUteArchPlacement, SurfaceBatch } from './trails';
@@ -23,6 +24,7 @@ export interface LandmarksHandle extends WorldLayerHandle {
   parkingSpots: ParkingSpot[];
   roadPaths: THREE.Vector3[][];
   avoidBoxes: Array<{ minX: number; maxX: number; minZ: number; maxZ: number }>;
+  groundShadows: Array<{ x: number; z: number; r: number }>;
   hydrateHouses(): boolean;
   flushAllHouses(): void;
 }
@@ -85,7 +87,7 @@ function buildStreets(osm: OsmFeaturesData, sampler: TerrainSampler, surface: Su
     const major = kind === 'motorway' || kind === 'trunk' || kind === 'primary' || kind === 'secondary';
     const isTertiary = kind === 'tertiary';
     const width = major ? 15 : isTertiary ? 11 : 8;
-    const roadHex = major ? 0x565e68 : isTertiary ? 0x616973 : 0x717982;
+    const roadHex = major ? 0x736e81 : isTertiary ? 0x847e90 : 0x918999;
     // Stratified lifts by road class + per-road stagger prevent z-fighting at intersections and stop minor streets from poking across major dashes!
     const roadLift = major ? 0.94 + (roadIdx % 5) * 0.012 : isTertiary ? 0.78 + (roadIdx % 5) * 0.01 : 0.6 + (roadIdx % 7) * 0.01;
     // Locally ease Tech Center Dr east by ~6m beside Black & Blue Loop so road and trail keep clean ~10.8m separation
@@ -224,11 +226,11 @@ export function buildLandmarks(
     }
   }
 
-  function nearestRoadPoint(px: number, pz: number): Point | null {
-    let bestDistSq = Infinity;
+  function nearestRoadPoint(px: number, pz: number, radius = 260, segments = roadSegments): Point | null {
+    let bestDistSq = radius * radius;
     let best: Point | null = null;
-    for (let i = 0; i < roadSegments.length; i++) {
-      const [ax, az, bx, bz] = roadSegments[i];
+    for (let i = 0; i < segments.length; i++) {
+      const [ax, az, bx, bz] = segments[i];
       const dx = bx - ax;
       const dz = bz - az;
       const lenSq = dx * dx + dz * dz;
@@ -241,7 +243,7 @@ export function buildLandmarks(
         best = [qx, qz];
       }
     }
-    return best && bestDistSq < 260 * 260 ? best : null;
+    return best;
   }
 
   const lotRng = createRng(4119);
@@ -673,8 +675,6 @@ export function buildLandmarks(
   );
 
   // Sanborn Map Company & South White Campus grounds
-  pad(rectangle(frame(4, -408, 0.51), 192, 146), 0x6c9646, 0.58);
-  pad(rectangle(frame(-26, -172, 0.51), 174, 112), 0x6c9646, 0.58);
   campusRoad(
     [
       [132, -472],
@@ -1313,31 +1313,83 @@ export function buildLandmarks(
   paint([...bases, bases[0]], 0.8);
   pad([diamond(5, 5), diamond(17, 5), diamond(17, 17), diamond(5, 17)], 0x87ae53, 2.2);
 
+  // Keep the real footprint and flat roof. Model the rolled edges, inset roof
+  // and glass separately so the trim catches sunlight from every tour angle.
+  const campusMat = lowPower ? new THREE.MeshLambertMaterial({ vertexColors: true }) : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.76 });
+  const groundShadows: LandmarksHandle['groundShadows'] = [];
+  const gardenTrees: Array<[number, number, number]> = [];
+  function campus(parent: THREE.Group, w: number, d: number, h: number, wall: number, roof: number, garden?: 'sanborn' | 'south' | 'entegris'): void {
+    const parts: THREE.BufferGeometry[] = [];
+    const ivory = 0xffefd2;
+    function rounded(color: number, width: number, height: number, depth: number, radius: number, y: number): void {
+      parts.push(paintNonIndexed(new RoundedBoxGeometry(width, height, depth, lowPower ? 1 : 2, radius).translate(0, y, 0), color));
+    }
+    rounded(wall, w, h + 24, d, 3.2, (h - 24) / 2);
+    rounded(ivory, w + 3, 3.6, d + 3, 1.7, h);
+    rounded(roof, w - 3, 1.5, d - 3, 0.74, h + 1.25);
+    const at = frame(parent.position.x, parent.position.z, -parent.rotation.y);
+    // One coarse pass per campus, then check only nearby roads for each tree.
+    const reach = Math.hypot(w, d) / 2 + 6 + 9;
+    const { x: cx, z: cz } = parent.position;
+    const nearby = garden
+      ? roadSegments.filter(([ax, az, bx, bz]) => Math.min(ax, bx) <= cx + reach && Math.max(ax, bx) >= cx - reach && Math.min(az, bz) <= cz + reach && Math.max(az, bz) >= cz - reach)
+      : [];
+    for (const side of [-1, 1]) {
+      for (const end of [false, true]) {
+        const span = end ? d : w;
+        const edge = (end ? w : d) / 2;
+        const bays = Math.max(1, Math.floor((span - 6) / 11));
+        const pitch = (span - 6) / bays;
+        for (let i = 0; i < bays; i++) {
+          const u = (i - (bays - 1) / 2) * pitch;
+          function detail(color: number, width: number, height: number, depth: number, y: number, offset: number): void {
+            const v = side * (edge + offset);
+            block(parent, color, end ? depth : width, height, end ? width : depth, end ? v : u, y, end ? u : v);
+          }
+          const [sx, sz] = end ? at(side * edge, u) : at(u, side * edge);
+          const grade = sampler.getHeight(sx, sz) - parent.position.y;
+          for (let y = h - 4.8; y >= grade + 3; y -= 6.1) {
+            detail(ivory, pitch * 0.79, 4.7, 1.1, y, 0);
+            detail(0x41718a, pitch * 0.63, 3.3, 0.5, y, 0.56);
+            detail(0x92d8e5, pitch * 0.63, 0.9, 0.54, y + 1.16, 0.56);
+            detail(ivory, 0.55, 3.4, 0.65, y, 0.59);
+          }
+          groundShadows.push({ x: sx, z: sz, r: 9 });
+          if (!garden) continue;
+          // Leave the annex and cooling units clear on the south campus.
+          if (garden === 'south' && (end ? side < 0 && Math.abs(u) < 32 : side > 0 && u > -58 && u < 46)) continue;
+          if (Math.abs(u) < 16) continue;
+          const v = side * (edge + 6);
+          const [x, z] = end ? at(v, u) : at(u, v);
+          if (nearestRoadPoint(x, z, 9, nearby)) continue;
+          gardenTrees.push([x, z, 0.85 + 0.44 * Math.sin(i * 1.7 + side) ** 2]);
+        }
+      }
+    }
+    const shell = new THREE.Mesh(mergeGeometries(parts), campusMat);
+    shell.castShadow = shell.receiveShadow = true;
+    parent.add(shell);
+  }
+
   function wing(x: number, z: number, w: number, d: number, h: number, roof: number, angle: number, start: number): THREE.Group {
     const baseY = footprintMaxY(x, z, w, d, angle);
     const building = assembly(x, z, angle, start, baseY);
-    block(building, 0xede7da, w, h + 18, d, 0, (h - 18) / 2, 0);
-    block(building, roof, w + 2, 2, d + 2, 0, h, 0);
-    for (const side of [-1, 1]) {
-      block(building, 0xe8dfcc, w + 2.4, 1.2, 1.2, 0, h + 1.6, (side * d) / 2);
-      for (let u = -w / 2 + 9; u < w / 2 - 5; u += 14) {
-        block(building, 0x405467, 11, 3.4, 0.7, u, h - 4.5, (side * d) / 2);
-      }
-    }
+    campus(building, w, d, h, 0xf6b484, roof);
     block(building, 0xb8bec2, 10, 2.2, 6, -w / 4, h + 2, 0);
     block(building, 0xa8afb5, 8, 2.0, 5, w / 5, h + 1.9, 2);
     return building;
   }
 
   // Eagleview Middle School buildings
-  const evNwWing = wing(-335, -714, 74, 34, 13, 0xf0f2f4, 0.42, 0.38);
+  const evNwWing = wing(-335, -714, 74, 34, 13, 0x769caa, 0.42, 0.38);
   block(evNwWing, 0x445565, 16, 9, 4, 10, 4.5, -17);
   block(evNwWing, 0xbd5739, 24, 1.8, 10, 10, 9.2, -20);
-  const evSeWing = wing(-258, -672, 96, 34, 14, 0xf0f2f4, 0.42, 0.41);
+  const evSeWing = wing(-258, -672, 96, 34, 14, 0x769caa, 0.42, 0.41);
   block(evSeWing, 0xe5e0d4, 24, 15 + 18, 16, 30, (15 - 18) / 2, -14);
-  block(evSeWing, 0xeceff2, 26, 2, 18, 30, 15, -14);
-  wing(-354, -634, 68, 38, 15, 0xc6b694, 0.4, 0.43);
-  wing(-316, -619, 24, 28, 12, 0xcab998, 0.4, 0.45);
+  // Keep the annex cap above the main roof (y = 16) where they overlap.
+  block(evSeWing, 0xeceff2, 26, 2, 18, 30, 16, -14);
+  wing(-354, -634, 68, 38, 15, 0xda7552, 0.4, 0.43);
+  wing(-316, -619, 24, 28, 12, 0xe8945f, 0.4, 0.45);
   // Elevated enclosed skybridge spanning cleanly ABOVE the campus road (with piers outside the roadway!)
   const skybridge = assembly(-312, -660, -1.16, 0.47, footprintMaxY(-312, -660, 46, 9, -1.16));
   block(skybridge, 0x4b5f72, 46, 5.2, 9, 0, 11.4, 0);
@@ -2203,32 +2255,36 @@ outgoingLight = waterCol;
   avoidBoxes.push({ minX: -120, maxX: 112, minZ: -492, maxZ: -318 });
   const sanbornBaseY = footprintMaxY(4, -408, 146, 106, 0.51);
   const sanborn = assembly(4, -408, 0.51, 0.46, sanbornBaseY);
-  block(sanborn, 0xdfd8ca, 146, 40, 106, 0, -4, 0);
-  block(sanborn, 0x424d57, 149, 2.2, 109, 0, 16.5, 0);
-  for (const side of [-1, 1]) {
-    block(sanborn, 0x36495c, 136, 3.4, 1.1, 0, 11.8, side * 53);
-    block(sanborn, 0x36495c, 136, 3.0, 1.1, 0, 6.2, side * 53);
-    block(sanborn, 0x36495c, 1.1, 3.4, 96, side * 73, 11.8, 0);
-    block(sanborn, 0x36495c, 1.1, 3.0, 96, side * 73, 6.2, 0);
-  }
+  campus(sanborn, 146, 106, 16, 0xf29479, 0x7183aa, 'sanborn');
+  const fans = new THREE.InstancedMesh(new THREE.CylinderGeometry(3, 3, 0.45, 12), getMat(0x648092), 8);
+  let fanIndex = 0;
   for (const px of [-36, 36]) {
     for (const pz of [-22, 22]) {
-      block(sanborn, 0xe8ebed, 16, 3.4, 11, px, 19.2, pz);
+      block(sanborn, 0x58668b, 18, 0.6, 13, px, 18.2, pz);
+      block(sanborn, 0xfff2de, 16, 3.4, 11, px, 19.9, pz);
+      for (const offset of [-4, 4]) {
+        fans.setMatrixAt(fanIndex++, new THREE.Matrix4().makeTranslation(px + offset, 21.65, pz));
+      }
     }
   }
+  sanborn.add(fans);
+  // Recessed glass and a striped canopy facing the paved north forecourt.
+  const forecourtY = sampler.getHeight(...frame(4, -408, 0.51)(0, -55)) - sanbornBaseY;
+  block(sanborn, 0x39607a, 21, 12, 2, 0, forecourtY + 5, -54);
+  for (let i = -2; i <= 2; i++) block(sanborn, 0xffefd2, 0.7, 10, 0.8, i * 5, forecourtY + 5, -55);
+  for (let i = -4; i <= 4; i++) block(sanborn, i % 2 ? 0xffefd2 : 0xea6553, 3, 1.7, 8, i * 3, forecourtY + 10, -56);
   block(sanborn, 0x3c5266, 20, 12, 6, 4, 3.5, 54);
   block(sanborn, 0xc36542, 24, 1.6, 8, 4, 10.2, 56);
 
   avoidBoxes.push({ minX: -140, maxX: 90, minZ: -245, maxZ: -90 });
   const southHpBaseY = footprintMaxY(-26, -172, 138, 100, 0.51);
   const southHp = assembly(-26, -172, 0.51, 0.49, southHpBaseY);
-  block(southHp, 0xd8d1c2, 138, 39, 74, 0, -4.5, 0);
-  block(southHp, 0xf3f4f6, 141, 2.2, 77, 0, 15.5, 0);
+  campus(southHp, 138, 74, 15, 0x7dc9bc, 0xe99368, 'south');
   block(southHp, 0xe0d9cb, 92, 32.5, 22, -6, -5.75, 44);
   block(southHp, 0xf5f6f8, 94, 2.0, 24, -6, 11.0, 44);
-  for (const side of [-1, 1]) {
-    block(southHp, 0x3b4f62, 128, 3.4, 1.1, 0, 10.8, side * 37);
-    block(southHp, 0x3b4f62, 1.1, 3.4, 64, side * 69, 10.8, 0);
+  for (const x of [-40, 0, 40]) {
+    block(southHp, 0xffe6bf, 23, 1.6, 14, x, 17.4, -4);
+    for (const offset of [-6, 0, 6]) block(southHp, 0x6ba9bb, 5, 1.1, 11, x + offset, 18.4, -4);
   }
   const southHpAt = frame(-26, -172, 0.51);
   for (const cz of [-22, 0, 22]) {
@@ -2241,15 +2297,10 @@ outgoingLight = waterCol;
   avoidBoxes.push({ minX: 765, maxX: 965, minZ: -95, maxZ: 105 });
   const entegrisBaseY = footprintMaxY(874, 9, 112, 146, -0.34);
   const entegris = assembly(874, 9, -0.34, 0.51, entegrisBaseY);
-  block(entegris, 0xdce2e6, 112, 43, 146, 0, -2.5, 0);
-  block(entegris, 0xf5f6f8, 114, 2.2, 148, 0, 19.5, 0);
+  campus(entegris, 112, 146, 19, 0xf2bd79, 0x8796ba, 'entegris');
   block(entegris, 0x343f49, 115.2, 3.2, 20.6, 0, 20.2, -64.1);
   block(entegris, 0xd95c48, 10.6, 3.4, 134.8, 52.3, 20.4, 7.2);
   block(entegris, 0xd95c48, 86.4, 3.4, 11.4, 14.2, 20.4, 69.1);
-  block(entegris, 0x364d63, 1.2, 4.2, 122, 56, 13.8, 6);
-  block(entegris, 0x364d63, 1.2, 3.8, 122, 56, 7.2, 6);
-  block(entegris, 0x364d63, 96, 4.2, 1.2, 4, 13.8, 73);
-  block(entegris, 0x364d63, 96, 3.8, 1.2, 4, 7.2, 73);
   for (const rx of [-26, -4, 18, 34]) {
     for (const rz of [-36, -10, 16, 42]) {
       block(entegris, 0xd8cdb7, 9, 3.2, 13, rx, 22.0, rz);
@@ -2259,9 +2310,7 @@ outgoingLight = waterCol;
   avoidBoxes.push({ minX: 195, maxX: 380, minZ: -860, maxZ: -750 });
   const shoppingBaseY = footprintMaxY(255, -805, 88, 66, 0.14);
   const shopping = assembly(255, -805, 0.14, 0.52, shoppingBaseY);
-  block(shopping, 0xdfd6c3, 88, 32, 66, 0, -4, 0);
-  block(shopping, 0xf0ede6, 90, 2.0, 68, 0, 12.5, 0);
-  block(shopping, 0x3b4f62, 1.2, 3.8, 56, 44, 6.2, 0);
+  campus(shopping, 88, 66, 12, 0xe99278, 0x659d9a);
   block(shopping, 0xc4603d, 6, 2.0, 58, 46, 9.6, 0);
 
   // Piñon Valley Park 3D features: backstop, volleyball net, basketball hoops, red-roofed pavilions, playground, & satellite shade trees
@@ -2372,10 +2421,7 @@ outgoingLight = waterCol;
     [-1010, 490, 1.0],
     [-1004, 514, 0.96],
   ];
-  const shadeColors = [0x4f8236, 0x5d923d, 0x447431];
-  const shadeTreeMat: LandmarkMaterial = lowPower
-    ? new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true })
-    : new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.78 });
+  const shadeColors = [0xa9cf41, 0x79b84d, 0x60a45c, 0xf68aa4];
 
   function paintNonIndexed(raw: THREE.BufferGeometry, hex: number): THREE.BufferGeometry {
     const g = raw.index ? raw.toNonIndexed() : raw;
@@ -2399,9 +2445,11 @@ outgoingLight = waterCol;
     scale: number;
     start: number;
   }
-  const shadeTreeGroups: ShadeTreeItem[][] = [[], [], []];
+  const shadeTreeGroups: ShadeTreeItem[][] = shadeColors.map(() => []);
+  pvShadeTrees.push(...gardenTrees);
   for (let i = 0; i < pvShadeTrees.length; i++) {
     const [tx, tz, sc] = pvShadeTrees[i];
+    groundShadows.push({ x: tx, z: tz, r: sc * 5 });
     shadeTreeGroups[i % shadeColors.length].push({
       x: tx,
       y: sampler.getHeight(tx, tz),
@@ -2421,17 +2469,24 @@ outgoingLight = waterCol;
     trunkPart.translate(0, 2.5, 0);
     parts.push(paintNonIndexed(trunkPart, 0x6c4c34));
     for (const [ox, oy, oz, rx, ry, rz] of [
-      [0, 7.0, 0, 4.0, 3.6, 3.8],
+      [0, 8.4, 0, 4.1, 4.2, 4.1],
+      [1.8, 6, 2.5, 3, 3.1, 3],
+      [-1.8, 6.5, -2.4, 3.1, 3.3, 3],
       [-2.1, 5.8, 1.2, 2.8, 2.5, 2.7],
       [2.0, 6.0, -1.1, 2.9, 2.6, 2.6],
     ]) {
-      const puffPart = new THREE.IcosahedronGeometry(1, 1);
+      const puffPart = new THREE.SphereGeometry(1, lowPower ? 6 : 7, 4);
       puffPart.scale(rx, ry, rz);
       puffPart.translate(ox, oy, oz);
       parts.push(paintNonIndexed(puffPart, shadeColors[v]));
     }
+    // Ground each crown with a little clump of flowering shrubs.
+    for (const side of [-1, 1]) {
+      parts.push(paintNonIndexed(new THREE.SphereGeometry(1, 6, 3).scale(2.5, 2.1, 2.2).translate(side * 2, 1.1, 0), 0x91bf38));
+      for (let k = -1; k <= 1; k++) parts.push(paintNonIndexed(new THREE.SphereGeometry(0.84, 4, 2).translate(side * 2 + k, 2.85, 0.67 * k), [0xffafbc, 0xffe479, 0xb295ff, 0xfff6ed][v]));
+    }
     const treeGeo = mergeGeometries(parts, false);
-    const inst = new THREE.InstancedMesh(treeGeo, shadeTreeMat, items.length);
+    const inst = new THREE.InstancedMesh(treeGeo, campusMat, items.length);
     inst.castShadow = inst.receiveShadow = true;
     inst.frustumCulled = false;
     group.add(inst);
@@ -2588,9 +2643,8 @@ outgoingLight = waterCol;
       }
     }
 
-    // Gently softened neighborhood house palette (50% muted vs park so Rockrimmon & Tech Center stay warm without overpowering the park)
-    const wallPalette = [0xf5e8d2, 0xe0d9ca, 0xc5d0d5, 0xdecaae];
-    const roofPalette = [0x697a8d, 0x5f5e61, 0xb57660, 0x907464, 0x7f8f7f];
+    const wallPalette = [0xffe6ac, 0xffb596, 0x96d6c5, 0xffda85];
+    const roofPalette = [0x7484b2, 0x568c98, 0xd76551, 0xef9663, 0x8f82aa];
     for (let i = 0; i < rawHouses.length; i++) {
       rawHouses[i].wallHex = wallPalette[Math.floor(rng() * wallPalette.length)];
     }
@@ -2619,9 +2673,36 @@ outgoingLight = waterCol;
       allHousesShown = true;
     }
 
-    const wallMat = lowPower ? new THREE.MeshLambertMaterial({ flatShading: true }) : new THREE.MeshStandardMaterial({ flatShading: true });
+    // One shared facade for the entire neighborhood. Only the front and rear
+    // faces use the full texture; the other faces sample plain white siding.
+    const wallsGeo = cube.clone();
+    const { normal, uv } = wallsGeo.attributes;
+    for (let i = 0; i < uv.count; i++) {
+      if (normal.getZ(i) === 0) uv.setXY(i, 0.5, 0.25);
+    }
+    const pixels = new Uint8Array(64 * 64 * 4).fill(255);
+    function paintPanel(x: number, y: number, width: number, height: number, color: number): void {
+      for (let row = y; row < y + height; row++) {
+        for (let col = x; col < x + width; col++) {
+          const index = 4 * (row * 64 + col);
+          pixels[index] = color >> 16;
+          pixels[index + 1] = (color >> 8) & 255;
+          pixels[index + 2] = color & 255;
+        }
+      }
+    }
+    paintPanel(7, 47, 13, 10, 0x39597b);
+    paintPanel(44, 47, 13, 10, 0x39597b);
+    paintPanel(27, 38, 10, 16, 0x8b482d);
+    const map = new THREE.DataTexture(pixels, 64, 64);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.generateMipmaps = true;
+    map.minFilter = THREE.LinearMipmapLinearFilter;
+    map.magFilter = THREE.LinearFilter;
+    map.needsUpdate = true;
+    const wallMat = lowPower ? new THREE.MeshLambertMaterial({ map }) : new THREE.MeshStandardMaterial({ map, roughness: 0.76 });
     const roofMat = lowPower ? new THREE.MeshLambertMaterial({ flatShading: true }) : new THREE.MeshStandardMaterial({ flatShading: true });
-    const wallMesh = new THREE.InstancedMesh(cube, wallMat, houses.length);
+    const wallMesh = new THREE.InstancedMesh(wallsGeo, wallMat, houses.length);
     const roofMesh = new THREE.InstancedMesh(hip, roofMat, houses.length);
     wallMesh.castShadow = wallMesh.receiveShadow = true;
     roofMesh.castShadow = roofMesh.receiveShadow = true;
@@ -2631,6 +2712,7 @@ outgoingLight = waterCol;
 
     const col = new THREE.Color();
     for (let i = 0; i < houses.length; i++) {
+      groundShadows.push({ x: houses[i].x, z: houses[i].z, r: houses[i].w * 0.72 });
       col.setHex(houses[i].wallHex);
       wallMesh.setColorAt(i, col);
       col.setHex(houses[i].roofHex);
@@ -2771,6 +2853,7 @@ outgoingLight = waterCol;
     parkingSpots,
     roadPaths,
     avoidBoxes,
+    groundShadows,
     hydrateHouses,
     flushAllHouses,
     updateBuild,

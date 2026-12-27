@@ -197,8 +197,8 @@ function createSkyDome(): SkyDomeHandle {
     uniforms: {
       uBlend: blendUniform,
       uPaper: { value: new THREE.Color('#faf9f5') },
-      uZenith: { value: new THREE.Color('#8cb7dc') },
-      uMidSky: { value: new THREE.Color('#cce0ee') },
+      uZenith: { value: new THREE.Color('#60b9fc') },
+      uMidSky: { value: new THREE.Color('#a9dcff') },
       uHorizon: { value: new THREE.Color('#f7f2e4') },
       uGround: { value: new THREE.Color('#ddd6be') },
       uSunDir: { value: new THREE.Vector3(0.55, 0.45, 0.45).normalize() },
@@ -362,7 +362,7 @@ export async function bootTour3D(): Promise<void> {
 
   const scene = new THREE.Scene();
   const paperBg = new THREE.Color('#faf9f5');
-  const sunnyFogColor = new THREE.Color('#eceae0');
+  const sunnyFogColor = new THREE.Color('#d9e7ff');
   const fog = new THREE.FogExp2(paperBg.getHex(), 0.000014);
   scene.fog = fog;
   scene.background = paperBg.clone();
@@ -427,7 +427,7 @@ export async function bootTour3D(): Promise<void> {
 
   // Stage 1: Build terrain wireframe from elevation-only payload and paint Frame 1 IMMEDIATELY!
   const tTerrain0 = performance.now();
-  const terrain = buildTerrain(elevSampler, { deferColors: true, lowPower: isSoftwareGpu });
+  const terrain = buildTerrain(elevSampler, { deferColors: true, lowPower: isSoftwareGpu, lowResShadows: lowCoreDevice });
   scene.add(terrain.group);
   const portraitIntro = camera.aspect < 0.85;
   const introCamY = terrain.getSurfaceHeight(1020, -760) + 390;
@@ -555,7 +555,7 @@ export async function bootTour3D(): Promise<void> {
     if (propsHandle && !propsSecondaryReady) {
       const t0 = performance.now();
       propsHandle.hydrateSecondaryProps();
-      terrain.shadeGround(propsHandle.propObstacles);
+      terrain.shadeGround([...propsHandle.propObstacles, ...(landmarksHandle?.groundShadows ?? [])]);
       propsSecondaryReady = true;
       bench.propsMs = addMs(bench.propsMs, t0);
       return true;
@@ -616,7 +616,7 @@ export async function bootTour3D(): Promise<void> {
       const skyBlend = Math.max(0, Math.min(1, (buildProgress - 0.08) / 0.42));
       sky.setBlend(skyBlend);
       fog.color.copy(paperBg).lerp(sunnyFogColor, skyBlend);
-      fog.density = 0.000008 + skyBlend * 0.00002;
+      fog.density = 0.000008 + skyBlend * 0.000088;
       forEachLayer((layer) => layer.updateBuild(buildProgress));
     }
   }
@@ -1068,7 +1068,7 @@ export async function bootTour3D(): Promise<void> {
       const skyBlend = Math.max(0, Math.min(1, (buildProgress - 0.08) / 0.42));
       sky.setBlend(skyBlend);
       fog.color.copy(paperBg).lerp(sunnyFogColor, skyBlend);
-      fog.density = 0.000008 + skyBlend * 0.00002;
+      fog.density = 0.000008 + skyBlend * 0.000088;
 
       forEachLayer((layer) => layer.updateBuild(buildProgress));
 
