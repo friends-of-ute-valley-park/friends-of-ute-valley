@@ -1,27 +1,13 @@
 #!/bin/sh
-
 set -eu
 
-repo_root=$(git rev-parse --show-toplevel)
-cd "$repo_root"
+cd "$(git rev-parse --show-toplevel)"
 
-staged_files=$(mktemp)
-trap 'rm -f "$staged_files"' EXIT HUP INT TERM
+pnpm exec astro sync
+pnpm dlx @astrojs/check@0.9.12 check
+pnpm run typecheck
+pnpm run lint
 
-git diff --cached --name-only --diff-filter=ACMR -z > "$staged_files"
-
-echo "Running Astro checks..."
-npx @astrojs/check check
-
-echo "Running TypeScript checks..."
-npm run typecheck
-
-echo "Running lint autofixes..."
-npm run lint:fix
-
-echo "Running formatter..."
-npm run format
-
-if [ -s "$staged_files" ]; then
-  git add --pathspec-from-file="$staged_files" --pathspec-file-nul
-fi
+# Check only changed paths. Never rewrite files or restage unstaged hunks.
+git diff --cached --name-only --diff-filter=ACMR -z |
+  xargs -0 -r pnpm exec oxfmt --check --no-error-on-unmatched-pattern --
